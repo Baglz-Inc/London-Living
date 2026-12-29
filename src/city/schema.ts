@@ -1,0 +1,186 @@
+export type HomeSize = "room" | "oneBed" | "twoBed" | "threeBed" | "fourBed";
+
+export type FactorId =
+  | "proximity"
+  | "affordability"
+  | "wellbeing"
+  | "safety"
+  | "green"
+  | "transit";
+
+export interface DataSource {
+  id: string;
+  title: string;
+  vintage: string;
+  url: string;
+  licence: string;
+  notes: string;
+}
+
+export interface RentBand {
+  median: number | null;
+  count: number | null;
+  lowerQuartile: number | null;
+  upperQuartile: number | null;
+}
+
+export interface AreaRecord {
+  id: string;
+  name: string;
+  centroid: [number, number];
+  population: number;
+  rent: Record<HomeSize, RentBand>;
+  wellbeing: {
+    year: string;
+    happiness: number | null;
+    lifeSatisfaction: number | null;
+    worthwhile: number | null;
+    anxiety: number | null;
+    marking?: string;
+    note?: string;
+  };
+  crime: {
+    offences: number;
+    ratePer1000: number;
+    period: string;
+    sourceId: string;
+    note: string;
+  };
+  greenCoverPct: number;
+  ptal: {
+    averageIndex: number;
+    band: string;
+  };
+}
+
+export interface PlaceRecord {
+  id: string;
+  name: string;
+  kind: "borough" | "neighbourhood" | "station" | "landmark";
+  lon: number;
+  lat: number;
+  borough?: string;
+  modes?: string[];
+  detail?: string;
+}
+
+export interface CityBundle {
+  schemaVersion: 1 | 2;
+  city: {
+    id: string;
+    name: string;
+    country: string;
+    center: [number, number];
+    bounds: [[number, number], [number, number]];
+    defaultZoom: number;
+    areaUnitLabel: string;
+    areaUnitLabelPlural: string;
+  };
+  builtAt: string;
+  sources: DataSource[];
+  areas: AreaRecord[];
+  places: PlaceRecord[];
+  defaults: {
+    flatSize: HomeSize;
+    starterPoi: {
+      name: string;
+      placeName: string;
+      lat: number;
+      lon: number;
+      weight: number;
+      maxDistanceKm: number | null;
+    };
+  };
+}
+
+export interface BoroughGeometry {
+  type: "FeatureCollection";
+  features: Array<{
+    type: "Feature";
+    properties: { id: string; name: string; lon: number; lat: number };
+    geometry: GeoJSON.Geometry;
+  }>;
+}
+
+export interface StationRent {
+  monthly: number | null;
+  perBed: number | null;
+  bedsDivisor: number;
+  source: string | null;
+  label: string | null;
+  listingCount: number;
+  listingMedian: number | null;
+  districtMedian: number | null;
+  districtCount: number | null;
+  boroughMedian: number | null;
+  msoaScaled: number | null;
+  msoaRatio: number | null;
+  msoaPriceBasis: string | null;
+}
+
+export interface StationRecord {
+  id: string;
+  name: string;
+  lat: number;
+  lon: number;
+  boroughId: string;
+  boroughName: string;
+  lines: string[];
+  modes: string[];
+  wardCode: string | null;
+  wardName: string | null;
+  msoaCode: string | null;
+  msoaName: string | null;
+  msoaKm: number | null;
+  postcodeDistrict: string | null;
+  nearestPostcode: string | null;
+  lineCount: number;
+  crime: {
+    offences: number;
+    population: number;
+    ratePer1000: number;
+    granularity: "ward" | "borough";
+    period: string;
+    note: string;
+  };
+  rent: Record<HomeSize, StationRent>;
+}
+
+export interface StationsBundle {
+  schemaVersion: 2;
+  builtAt: string;
+  listingSearch: {
+    radiusKm: number;
+    minCount: number;
+    listingRowsUsed: number;
+    stationsWithListingMedian: number;
+    sourceUrl: string;
+    sourceNote: string;
+  };
+  stations: StationRecord[];
+}
+
+export interface TransitGraph {
+  schemaVersion: 2;
+  builtAt: string;
+  assumptions: {
+    interchangeMinutes: number;
+    boardingMinutes: number;
+    stationAccessMinutes: number;
+    walkKmh: number;
+    cycleKmh: number;
+    routeFactor: number;
+    walkTransferKm: number;
+    notes: string[];
+  };
+  lines: Array<{ id: string; name: string; mode: string }>;
+  edges: Array<{
+    from: string;
+    to: string;
+    line: string;
+    minutes: number;
+    km: number;
+    source: string;
+  }>;
+  walks: Array<{ from: string; to: string; minutes: number; km: number }>;
+}
