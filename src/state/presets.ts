@@ -26,7 +26,7 @@ export const PRESETS: Preset[] = [
       "wellbeing",
       "green",
     ],
-    flatSize: "oneBed",
+    flatSize: "twoBed",
     pois: [
       {
         name: "Work",

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState, type DragEvent } from "react";
 import type { GroceryBundle } from "./city/grocerySchema";
+import type { BusGraph, LineShapes } from "./city/routeSchema";
 import type {
   BoroughGeometry,
   CityBundle,
-  FactorId,
   HomeSize,
   PlaceRecord,
   StationRecord,
@@ -12,12 +12,19 @@ import type {
 } from "./city/schema";
 import MapErrorBoundary from "./components/MapErrorBoundary";
 import MapView from "./components/MapView";
+import PlaceDetail from "./components/PlaceDetail";
 import ModeToggles from "./components/ModeToggles";
-import { formatKm } from "./scoring/geo";
-import { summariseGroceries, todayHours, type GrocerySummary } from "./scoring/grocery";
+import { buildDrawnRoutes } from "./scoring/drawRoutes";
+import { summariseGroceries, type GrocerySummary } from "./scoring/grocery";
 import { derivedFactorWeights, moveItem, rocPercent } from "./scoring/priority";
 import { scoreAreas, scoreStations, type AreaScore } from "./scoring/score";
-import { buildGraphIndex } from "./scoring/travel";
+import {
+  cachedStreetRoute,
+  fallbackStreetRoute,
+  fetchStreetRoute,
+  type StreetRoute,
+} from "./scoring/streetRoute";
+import { buildGraphIndex, searchFromPoi, transitLegs } from "./scoring/travel";
 import { PRESETS } from "./state/presets";
 import {
   FACTOR_LABELS,
@@ -40,29 +47,19 @@ function rentRangeLabel(row: AreaScore): string {
   return `${money(row.rentPerBed)}/bed`;
 }
 
-function num(value: number | null | undefined, digits = 2): string {
-  if (value == null) return "Not published";
-  return value.toFixed(digits);
-}
-
-function minutesLabel(value: number | null | undefined): string {
-  if (value == null) return "None in range";
-  return `${Math.round(value)} min`;
-}
-
-function median(values: number[]): number | null {
-  if (!values.length) return null;
-  const sorted = values.slice().sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-}
-
 export default function App() {
   const [city, setCity] = useState<CityBundle | null>(null);
   const [geometry, setGeometry] = useState<BoroughGeometry | null>(null);
   const [stationsBundle, setStationsBundle] = useState<StationsBundle | null>(null);
   const [graphData, setGraphData] = useState<TransitGraph | null>(null);
   const [groceries, setGroceries] = useState<GroceryBundle | null>(null);
+  const [lineShapes, setLineShapes] = useState<LineShapes | null>(null);
+  const [busGraph, setBusGraph] = useState<BusGraph | null>(null);
+  const [streetRoutes, setStreetRoutes] = useState<Record<string, StreetRoute>>({});
+  const [detailTab, setDetailTab] = useState<"routes" | "groceries" | "score" | "rent">(
+    "routes",
+  );
+  const [routePoiId, setRoutePoiId] = useState("all");
   const [error, setError] = useState<string | null>(null);
   const [state, setState] = useState<AppState | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
@@ -96,13 +93,21 @@ export default function App() {
         if (!response.ok) throw new Error("The grocery file did not load.");
         return response.json() as Promise<GroceryBundle>;
       }),
+      fetch("/data/london/line-shapes.json").then((response) =>
+        response.ok ? (response.json() as Promise<LineShapes>) : null,
+      ),
+      fetch("/data/london/bus-graph.json").then((response) =>
+        response.ok ? (response.json() as Promise<BusGraph>) : null,
+      ),
     ])
-      .then(([nextCity, nextGeometry, nextStations, nextGraph, nextGroceries]) => {
+      .then(([nextCity, nextGeometry, nextStations, nextGraph, nextGroceries, nextShapes, nextBuses]) => {
         setCity(nextCity);
         setGeometry(nextGeometry);
         setStationsBundle(nextStations);
         setGraphData(nextGraph);
         setGroceries(nextGroceries);
+        setLineShapes(nextShapes);
+        setBusGraph(nextBuses);
         setState(readState(nextCity));
       })
       .catch((err: Error) => setError(err.message));
@@ -114,8 +119,8 @@ export default function App() {
 
   const graph = useMemo(() => {
     if (!stationsBundle || !graphData) return null;
-    return buildGraphIndex(stationsBundle.stations, graphData);
-  }, [stationsBundle, graphData]);
+    return buildGraphIndex(stationsBundle.stations, graphData, busGraph);
+  }, [stationsBundle, graphData, busGraph]);
 
   const weights = useMemo(() => {
     if (!state) return null;
@@ -206,6 +211,112 @@ export default function App() {
     setFocusMode("results");
     setFocusNonce((value) => value + 1);
   }, [focusSignature]);
+
+  const drawSearches = useMemo(() => {
+    if (!graph || !state) return [];
+    return withPoiWeights(state.pois).map((poi) => searchFromPoi(poi, graph));
+  }, [graph, state]);
+
+  const drawnRoutes = useMemo(() => {
+    const empty = {
+      lines: { type: "FeatureCollection" as const, features: [] },
+      changes: { type: "FeatureCollection" as const, features: [] },
+      bounds: null,
+    };
+    if (!selected || !graph || !state) return empty;
+    const origin = selected.station
+      ? {
+          id: selected.station.id,
+          lon: selected.station.lon,
+          lat: selected.station.lat,
+          nodeId: selected.station.id,
+        }
+      : {
+          id: selected.id,
+          lon: selected.area.centroid[0],
+          lat: selected.area.centroid[1],
+        };
+    return buildDrawnRoutes({
+      origin,
+      pois: withPoiWeights(state.pois),
+      graph,
+      searches: drawSearches,
+      shapes: lineShapes,
+      street: new Map(Object.entries(streetRoutes)),
+      focusPoiId: routePoiId === "all" ? null : routePoiId,
+    });
+  }, [selected, graph, state, drawSearches, lineShapes, streetRoutes, routePoiId]);
+
+  useEffect(() => {
+    setDetailTab("routes");
+    setRoutePoiId("all");
+    setStreetRoutes({});
+  }, [state?.selectedId]);
+
+  useEffect(() => {
+    if (!selected || !graph || !state) return;
+    const origin = selected.station
+      ? { lon: selected.station.lon, lat: selected.station.lat, nodeId: selected.station.id }
+      : { lon: selected.area.centroid[0], lat: selected.area.centroid[1] };
+    const pois = withPoiWeights(state.pois);
+    let cancelled = false;
+    const jobs: Array<Promise<void>> = [];
+
+    const remember = (key: string, route: StreetRoute) => {
+      if (cancelled) return;
+      setStreetRoutes((current) => ({ ...current, [key]: route }));
+    };
+
+    pois.forEach((poi, index) => {
+      if (poi.modes.walk) {
+        const key = `${poi.id}:walk`;
+        const cached = cachedStreetRoute(origin, poi, "walk");
+        if (cached) remember(key, cached);
+        else {
+          remember(key, fallbackStreetRoute(origin, poi, "walk"));
+          jobs.push(fetchStreetRoute(origin, poi, "walk").then((route) => remember(key, route)));
+        }
+      }
+      if (poi.modes.cycle) {
+        const key = `${poi.id}:cycle`;
+        const cached = cachedStreetRoute(origin, poi, "cycle");
+        if (cached) remember(key, cached);
+        else {
+          remember(key, fallbackStreetRoute(origin, poi, "cycle"));
+          jobs.push(fetchStreetRoute(origin, poi, "cycle").then((route) => remember(key, route)));
+        }
+      }
+      if (poi.modes.transit) {
+        const search = drawSearches[index];
+        const nodeId =
+          "nodeId" in origin && origin.nodeId
+            ? origin.nodeId
+            : graph.stationList
+                .map((station) => ({
+                  station,
+                  km: Math.hypot(station.lon - origin.lon, station.lat - origin.lat),
+                }))
+                .sort((a, b) => a.km - b.km)[0]?.station.id;
+        const path = nodeId && search ? transitLegs(nodeId, search) : null;
+        const alight = path ? graph.nodes.get(path.alightId) : null;
+        if (alight) {
+          const key = `${poi.id}:transit-walk`;
+          const from = { lon: alight.lon, lat: alight.lat };
+          const cached = cachedStreetRoute(from, poi, "walk");
+          if (cached) remember(key, cached);
+          else {
+            remember(key, fallbackStreetRoute(from, poi, "walk"));
+            jobs.push(fetchStreetRoute(from, poi, "walk").then((route) => remember(key, route)));
+          }
+        }
+      }
+    });
+
+    void Promise.all(jobs);
+    return () => {
+      cancelled = true;
+    };
+  }, [selected, graph, state, drawSearches]);
 
   const matches = useMemo(() => {
     if (!city || !stationsBundle || query.trim().length < 2) return [];
@@ -402,10 +513,15 @@ export default function App() {
               view={state.view}
               showBoundaries={state.showBoundaries}
               showStationDots={state.showStationDots}
-              showGroceries={state.showGroceries}
+              showGroceries={state.showGroceries || Boolean(state.selectedId)}
               dimension={state.dimension}
               focusMode={focusMode}
               focusNonce={focusNonce}
+              routes={drawnRoutes.lines}
+              routeChanges={drawnRoutes.changes}
+              routeBounds={drawnRoutes.bounds}
+              routeFitKey={`${state.selectedId ?? ""}:${routePoiId}:${detailTab}:${Object.keys(streetRoutes).length}`}
+              fitPlace={detailTab !== "routes"}
               onSelect={(id) =>
                 setState((current) => (current ? { ...current, selectedId: id } : current))
               }
@@ -513,6 +629,12 @@ export default function App() {
               stations={stationsBundle.stations}
               groceryBuiltAt={groceries.builtAt}
               compareIds={state.compareIds}
+              viewRows={scores}
+              tab={detailTab}
+              routePoiId={routePoiId}
+              streetRoutes={streetRoutes}
+              onTab={setDetailTab}
+              onRoutePoi={setRoutePoiId}
               onClose={() => update({ selectedId: null, presetId: state.presetId })}
               onSelect={(id) =>
                 update({
@@ -966,341 +1088,6 @@ export default function App() {
   );
 }
 
-function factorRawLabel(row: AreaScore, factorId: FactorId): string {
-  const factor = row.factors.find((item) => item.id === factorId);
-  if (!factor || factor.raw == null) return "Not published";
-  if (factorId === "affordability") return `${money(factor.raw)} per bed`;
-  if (factorId === "safety") return `${factor.raw.toFixed(1)} offences per 1,000`;
-  if (factorId === "green") return `${factor.raw.toFixed(1)}%`;
-  if (factorId === "grocery") return `${factor.raw.toFixed(1)} / 100`;
-  if (factorId === "proximity" || factorId === "wellbeing") return factor.raw.toFixed(2);
-  if (factorId === "transit") {
-    return row.station ? `${factor.raw} lines` : `PTAL ${factor.raw.toFixed(1)}`;
-  }
-  return String(factor.raw);
-}
-
-function PlaceDetail({
-  row,
-  scores,
-  rank,
-  openCount,
-  flatSize,
-  pois,
-  weights,
-  sources,
-  stations,
-  groceryBuiltAt,
-  compareIds,
-  onClose,
-  onSelect,
-  onToggleCompare,
-}: {
-  row: AreaScore;
-  scores: AreaScore[];
-  rank: number | null;
-  openCount: number;
-  flatSize: HomeSize;
-  pois: Poi[];
-  weights: Record<FactorId, number>;
-  sources: CityBundle["sources"];
-  stations: StationRecord[];
-  groceryBuiltAt: string;
-  compareIds: string[];
-  onClose: () => void;
-  onSelect: (id: string) => void;
-  onToggleCompare: () => void;
-}) {
-  const rent = row.station?.rent[flatSize];
-  const weightSum = row.factors.reduce((sum, factor) => sum + factor.weight, 0);
-  const contributions = row.factors.map((factor) => {
-    const points =
-      weightSum === 0 ? 0 : (((factor.normalised ?? 0.5) * factor.weight) / weightSum) * 100;
-    return { factor, points };
-  });
-  const pointSum = contributions.reduce((sum, item) => sum + item.points, 0);
-  const boroughStations = stations
-    .filter((station) => station.boroughId === row.area.id)
-    .map((station) => scores.find((item) => item.id === station.id))
-    .filter((item): item is AreaScore => item != null)
-    .sort((a, b) => b.score - a.score);
-
-  return (
-    <aside className="detail-drawer" aria-label={`${row.name} details`} key={row.id}>
-      <div className="detail-head">
-        <div>
-          <p className="muted">{row.kind === "station" ? row.station?.boroughName : "Borough"}</p>
-          <h2>{row.name}</h2>
-          <p>
-            Score <strong>{row.excluded ? "Excluded" : row.score.toFixed(1)}</strong>
-            {rank != null ? ` · rank ${rank} of ${openCount}` : ""}
-            {row.pareto ? <span className="badge">Pareto</span> : null}
-          </p>
-        </div>
-        <button className="ghost" type="button" onClick={onClose}>
-          Close
-        </button>
-      </div>
-      {row.exclusionReasons.map((reason) => (
-        <p key={reason} className="muted">
-          {reason}
-        </p>
-      ))}
-
-      {row.kind === "borough" && (
-        <section>
-          <h3>Borough summary</h3>
-          <p className="muted">
-            {boroughStations.length} station hubs. Best open stations:
-          </p>
-          <ul>
-            {boroughStations
-              .filter((item) => !item.excluded)
-              .slice(0, 5)
-              .map((item) => (
-                <li key={item.id}>
-                  <button className="linkish" type="button" onClick={() => onSelect(item.id)}>
-                    {item.name}
-                  </button>{" "}
-                  · {item.score.toFixed(1)} · {money(item.rentPerBed)}/bed
-                </li>
-              ))}
-          </ul>
-        </section>
-      )}
-
-      <section>
-        <h3>Getting to your places</h3>
-        {row.poiJourneys.map((item) => {
-          const poi = pois.find((entry) => entry.id === item.poiId);
-          const limit = poi?.maxTravelMin;
-          const best = item.journey.best;
-          const pass =
-            limit == null || best == null ? null : Math.round(best.minutes) <= limit;
-          return (
-            <div className="journey" key={item.poiId}>
-              <strong>{item.name}</strong>
-              <p>
-                Best mode: {best ? best.label : "No allowed mode"}
-                {limit != null
-                  ? ` · limit ${limit} min · ${pass ? "Pass" : "Fail"}`
-                  : " · no minute limit"}
-              </p>
-              <ul>
-                {item.journey.modes.map((mode) => (
-                  <li key={mode.mode}>
-                    {mode.label}
-                    {best?.mode === mode.mode ? " · best" : ""}
-                    <br />
-                    <span className="muted">{mode.summary}</span>
-                  </li>
-                ))}
-              </ul>
-              <p className="muted">{formatKm(item.journey.straightKm)} straight line</p>
-            </div>
-          );
-        })}
-      </section>
-
-      <section>
-        <h3>Why this score</h3>
-        <div className="stack" aria-label="Score contribution">
-          {contributions
-            .filter((item) => item.factor.weight > 0)
-            .map((item) => (
-              <span
-                key={item.factor.id}
-                style={{ width: `${Math.max(0, item.points)}%` }}
-                title={`${FACTOR_LABELS[item.factor.id]} ${item.points.toFixed(1)}`}
-              />
-            ))}
-        </div>
-        <table className="score-table">
-          <thead>
-            <tr>
-              <th>Factor</th>
-              <th>Value</th>
-              <th>0–100</th>
-              <th>Weight</th>
-              <th>Points</th>
-              <th>London median</th>
-            </tr>
-          </thead>
-          <tbody>
-            {contributions.map(({ factor, points }) => {
-              const raws = scores
-                .map((item) => item.factors.find((entry) => entry.id === factor.id)?.raw)
-                .filter((value): value is number => value != null);
-              return (
-                <tr key={factor.id}>
-                  <td>{FACTOR_LABELS[factor.id]}</td>
-                  <td>{factorRawLabel(row, factor.id)}</td>
-                  <td>
-                    {factor.normalised == null
-                      ? "Neutral 50"
-                      : Math.round(factor.normalised * 100)}
-                  </td>
-                  <td>{weights[factor.id]}%</td>
-                  <td>{factor.weight > 0 ? points.toFixed(1) : "Off"}</td>
-                  <td>{median(raws) == null ? "—" : median(raws)!.toFixed(1)}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        <p className="muted">
-          Points sum to {pointSum.toFixed(1)}. The displayed score is {row.score.toFixed(1)}.
-        </p>
-      </section>
-
-      <section>
-        <h3>Groceries</h3>
-        {row.grocery ? (
-          <>
-            <p>
-              Grocery index <strong>{row.grocery.index.toFixed(1)}</strong> / 100.
-              Nearest large store: {minutesLabel(row.grocery.largeWalkMin)}.
-              Nearest discounter: {minutesLabel(row.grocery.discounterWalkMin)}.
-              Nearest late or 24 hour store: {minutesLabel(row.grocery.lateWalkMin)}.
-            </p>
-            <ul className="subscore">
-              <li>Large-store walk: {Math.round(row.grocery.largeScore * 100)}</li>
-              <li>Discounter nearby: {Math.round(row.grocery.discounterScore * 100)}</li>
-              <li>
-                Variety: {Math.round(row.grocery.varietyScore * 100)} · {row.grocery.storeCount}{" "}
-                stores · {row.grocery.fasciaCount} brands
-              </li>
-              <li>Late night: {Math.round(row.grocery.lateScore * 100)}</li>
-            </ul>
-            <div className="store-list">
-              {row.grocery.stores.length === 0 && (
-                <p className="muted">No grocery store is within an 800 m walk of this point.</p>
-              )}
-              {row.grocery.stores.map((item) => (
-                <div className="store-row" key={item.store.id}>
-                  <div>
-                    <strong>{item.store.name}</strong>
-                    <div className="muted">
-                      {item.store.fascia} · {Math.round(item.walkMin)} min walk · {item.ring}
-                    </div>
-                    <div>
-                      Today: {todayHours(item.store)}
-                      {item.store.hoursEstimated ? " · Estimated hours" : ""}
-                    </div>
-                    <div className="muted">
-                      Hours source: {item.store.hoursSource === "osm" ? "OpenStreetMap" : "Typical brand hours"}{" "}
-                      · {item.store.hoursDate}
-                    </div>
-                  </div>
-                  <div className="store-badges">
-                    <span className={`badge ${item.store.sizeClass}`}>
-                      {item.store.sizeClass === "large" ? "Large" : "Small"}
-                    </span>
-                    {item.store.discounter ? <span className="badge">Cheapest</span> : null}
-                    {item.store.open24h ? <span className="badge late">24 hours</span> : null}
-                    {!item.store.open24h && item.store.lateNight ? (
-                      <span className="badge late">Late</span>
-                    ) : null}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </>
-        ) : (
-          <p className="muted">Grocery data is not available for this place.</p>
-        )}
-      </section>
-
-      <section>
-        <h3>Data behind it</h3>
-        <div className="facts">
-          <div className="fact">
-            <span className="muted">{HOME_LABELS[flatSize]} · £/bed/mo</span>
-            <strong>{rentRangeLabel(row)}</strong>
-          </div>
-          <div className="fact">
-            <span className="muted">Rent confidence</span>
-            <strong>{row.rentConfidence ?? "Borough median"}</strong>
-          </div>
-          <div className="fact">
-            <span className="muted">Total monthly rent</span>
-            <strong>{money(row.rentMonthly)}</strong>
-          </div>
-          <div className="fact">
-            <span className="muted">Crime per 1,000</span>
-            <strong>{num(row.station?.crime.ratePer1000 ?? row.area.crime.ratePer1000, 1)}</strong>
-          </div>
-          <div className="fact">
-            <span className="muted">Ward</span>
-            <strong>{row.station?.wardName ?? "Borough"}</strong>
-          </div>
-          <div className="fact">
-            <span className="muted">Wellbeing happiness</span>
-            <strong>{num(row.area.wellbeing.happiness)}</strong>
-          </div>
-          <div className="fact">
-            <span className="muted">Green cover</span>
-            <strong>{num(row.area.greenCoverPct, 1)}%</strong>
-          </div>
-          <div className="fact">
-            <span className="muted">Borough PTAL</span>
-            <strong>
-              {num(row.area.ptal.averageIndex, 1)} · {row.area.ptal.band}
-            </strong>
-          </div>
-          <div className="fact">
-            <span className="muted">Borough</span>
-            <strong>{row.area.name}</strong>
-          </div>
-        </div>
-        <p className="muted">{row.rentLabel}</p>
-        {rent && (
-          <div className="rent-evidence">
-            <p>
-              Confidence: <strong>{rent.confidence ?? "Low"}</strong>. Listing count within 800 m:{" "}
-              {rent.listingCount}. Listing median: {money(rent.listingMedian)}.
-              {rent.perBedQ1 != null && rent.perBedQ3 != null
-                ? ` £/bed IQR range: ${money(rent.perBedQ1)} to ${money(rent.perBedQ3)}.`
-                : " The £/bed range needs at least 4 listings."}
-            </p>
-            <p className="muted">
-              Date range: {rent.dateFrom ?? "none"} to {rent.dateTo ?? "none"}. Sources:{" "}
-              {(rent.listingSources ?? []).join(", ") || "none"}. Blend weight on listings:{" "}
-              {rent.blendWeight == null ? "none" : rent.blendWeight}. Baseline monthly rent:{" "}
-              {money(rent.baselineMonthly)}.
-            </p>
-            <p className="muted">
-              Official ONS borough median: {money(rent.boroughMedian)}. MSOA-scaled estimate:{" "}
-              {money(rent.msoaScaled)}
-              {row.station?.msoaName ? ` for ${row.station.msoaName}` : ""}. Postcode district:{" "}
-              {row.station?.postcodeDistrict ?? "not found"}. All listings within 800 m:{" "}
-              {row.station?.listingsWithin800m ?? 0}.
-            </p>
-          </div>
-        )}
-        {row.station && (
-          <p className="muted">
-            {row.station.crime.note} Period: {row.station.crime.period}. Safety grain:{" "}
-            {row.station.crime.granularity}.
-          </p>
-        )}
-        {row.area.wellbeing.note ? <p className="muted">{row.area.wellbeing.note}</p> : null}
-        <ul className="source-mini">
-          {sources.map((source) => (
-            <li key={source.id}>
-              {source.title} · {source.vintage}
-            </li>
-          ))}
-        </ul>
-        <p className="muted">Grocery file date: {groceryBuiltAt}.</p>
-      </section>
-
-      <button className="ghost" type="button" onClick={onToggleCompare}>
-        {compareIds.includes(row.id) ? "Remove from compare" : "Add to compare"}
-      </button>
-    </aside>
-  );
-}
 
 function ComparePanel({ rows }: { rows: AreaScore[] }) {
   return (

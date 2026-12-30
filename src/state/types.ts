@@ -71,15 +71,23 @@ export const FACTOR_LABELS: Record<FactorId, string> = {
   safety: "Safety",
   green: "Green cover",
   transit: "Public transport",
-  grocery: "Grocery index",
+  grocery: "Groceries",
 };
 
 export const HOME_LABELS: Record<HomeSize, string> = {
   room: "Room in a flatshare",
-  oneBed: "1 bed / solo",
-  twoBed: "2 bed / 2 people",
-  threeBed: "3 bed / 3 people",
-  fourBed: "4+ bed / 4+ people",
+  oneBed: "Whole 1-bed flat (just me)",
+  twoBed: "2-bed shared by 2",
+  threeBed: "3-bed shared by 3",
+  fourBed: "4+ bed shared by 4+",
+};
+
+export const BEDROOM_RULES: Record<HomeSize, string> = {
+  room: "A room comes from a share or room listing with rent at or below £2,500. The rent is already one bed.",
+  oneBed: "A whole 1-bed flat uses listings with 1 bedroom, and studios. The monthly rent divides by 1.",
+  twoBed: "A 2-bed home uses listings with 2 bedrooms. The monthly rent divides by 2.",
+  threeBed: "A 3-bed home uses listings with 3 bedrooms. The monthly rent divides by 3.",
+  fourBed: "A 4+ bed home uses listings with 4 or more bedrooms. The monthly rent divides by 4.",
 };
 
 export const HOME_BEDS: Record<HomeSize, number> = {

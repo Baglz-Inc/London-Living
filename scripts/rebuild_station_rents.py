@@ -135,8 +135,9 @@ def main() -> None:
         "sourceUrl": "public/data/london/rent-sources.json",
         "sourceNote": (
             "Station rent blends time-adjusted public listings within 800 m "
-            "toward the ONS district or borough baseline. Small samples shrink "
-            "toward that baseline. Confidence uses listing count, recency, and spread."
+            "toward the ONS district or borough baseline. The listing weight is "
+            "n / (n + 18), so the official baseline keeps more weight. "
+            "Confidence uses listing count, recency, and spread."
         ),
         "sources": payload.get("sources") or [],
     }

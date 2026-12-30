@@ -1,3 +1,4 @@
+import type { BusGraph } from "../city/routeSchema";
 import type { StationRecord, TransitGraph } from "../city/schema";
 import type { Poi, TravelMode } from "../state/types";
 import { haversineKm } from "./geo";
@@ -15,28 +16,47 @@ export interface Journey {
   straightKm: number;
 }
 
+export interface GraphNode {
+  id: string;
+  name: string;
+  lat: number;
+  lon: number;
+  kind: "rail" | "bus";
+}
+
 export interface GraphIndex {
   stations: Map<string, StationRecord>;
   stationList: StationRecord[];
+  nodes: Map<string, GraphNode>;
+  busStops: GraphNode[];
   lineName: Map<string, string>;
   ride: Map<string, Array<{ to: string; line: string; minutes: number }>>;
   walk: Map<string, Array<{ to: string; minutes: number }>>;
   assumptions: TransitGraph["assumptions"];
 }
 
-interface SearchResult {
+export interface SearchResult {
   stationMinutes: Map<string, number>;
   stationState: Map<string, string>;
   stateCost: Map<string, number>;
   prev: Map<string, { station: string; line: string; via: string }>;
 }
 
+export interface PathLeg {
+  fromId: string;
+  toId: string;
+  kind: "ride" | "walk";
+  line: string | null;
+}
+
 export function buildGraphIndex(
   stations: StationRecord[],
   graph: TransitGraph,
+  buses?: BusGraph | null,
 ): GraphIndex {
   const ride = new Map<string, Array<{ to: string; line: string; minutes: number }>>();
   const walk = new Map<string, Array<{ to: string; minutes: number }>>();
+  const nodes = new Map<string, GraphNode>();
   const addRide = (from: string, to: string, line: string, minutes: number) => {
     const list = ride.get(from) ?? [];
     list.push({ to, line, minutes });
@@ -47,6 +67,15 @@ export function buildGraphIndex(
     list.push({ to, minutes });
     walk.set(from, list);
   };
+  for (const station of stations) {
+    nodes.set(station.id, {
+      id: station.id,
+      name: station.name,
+      lat: station.lat,
+      lon: station.lon,
+      kind: "rail",
+    });
+  }
   for (const edge of graph.edges) {
     addRide(edge.from, edge.to, edge.line, edge.minutes);
     addRide(edge.to, edge.from, edge.line, edge.minutes);
@@ -55,10 +84,35 @@ export function buildGraphIndex(
     addWalk(edge.from, edge.to, edge.minutes);
     addWalk(edge.to, edge.from, edge.minutes);
   }
+  const busStops: GraphNode[] = [];
+  if (buses) {
+    for (const stop of buses.stops) {
+      const node = {
+        id: stop.id,
+        name: stop.name,
+        lat: stop.lat,
+        lon: stop.lon,
+        kind: "bus" as const,
+      };
+      nodes.set(stop.id, node);
+      busStops.push(node);
+    }
+    for (const edge of buses.edges) {
+      addRide(edge.from, edge.to, edge.line, edge.minutes);
+    }
+    for (const link of buses.links) {
+      addWalk(link.from, link.to, link.minutes);
+      addWalk(link.to, link.from, link.minutes);
+    }
+  }
+  const lineName = new Map(graph.lines.map((line) => [line.id, line.name]));
+  for (const line of buses?.lines ?? []) lineName.set(line.id, line.name);
   return {
     stations: new Map(stations.map((station) => [station.id, station])),
     stationList: stations,
-    lineName: new Map(graph.lines.map((line) => [line.id, line.name])),
+    nodes,
+    busStops,
+    lineName,
     ride,
     walk,
     assumptions: graph.assumptions,
@@ -86,8 +140,24 @@ function nearestStations(
   return close.length ? close : ranked.slice(0, 1);
 }
 
+function nearestBusStops(
+  lon: number,
+  lat: number,
+  stops: GraphNode[],
+  limit: number,
+  maxKm: number,
+): Array<{ node: GraphNode; km: number }> {
+  if (!stops.length) return [];
+  return stops
+    .map((node) => ({ node, km: haversineKm(lon, lat, node.lon, node.lat) }))
+    .filter((item) => item.km <= maxKm)
+    .sort((a, b) => a.km - b.km)
+    .slice(0, limit);
+}
+
 function dijkstraFromPoint(lon: number, lat: number, index: GraphIndex): SearchResult {
   const startWalks = nearestStations(lon, lat, index.stationList, 4, 1.4);
+  const startBuses = nearestBusStops(lon, lat, index.busStops, 6, 0.7);
   const stateCost = new Map<string, number>();
   const prev = new Map<string, { station: string; line: string; via: string }>();
   const heap: Array<{ key: string; cost: number }> = [];
@@ -128,6 +198,19 @@ function dijkstraFromPoint(lon: number, lat: number, index: GraphIndex): SearchR
       index.assumptions.routeFactor,
     );
     const key = `${item.station.id}|`;
+    stateCost.set(key, walkMin);
+    prev.set(key, { station: "", line: "", via: "walk-in" });
+    push(key, walkMin);
+  }
+  for (const item of startBuses) {
+    const walkMin = routeMinutes(
+      item.km,
+      index.assumptions.walkKmh,
+      index.assumptions.routeFactor,
+    );
+    const key = `${item.node.id}|`;
+    const existing = stateCost.get(key);
+    if (existing != null && existing <= walkMin) continue;
     stateCost.set(key, walkMin);
     prev.set(key, { station: "", line: "", via: "walk-in" });
     push(key, walkMin);
@@ -175,16 +258,29 @@ function dijkstraFromPoint(lon: number, lat: number, index: GraphIndex): SearchR
   return { stationMinutes, stationState, stateCost, prev };
 }
 
-function summarise(stationId: string, result: SearchResult, index: GraphIndex): string {
+function walkBack(stationId: string, result: SearchResult): string[] {
   let cursor = result.stationState.get(stationId) ?? null;
-  if (!cursor) return "No rail path";
-  const lines: string[] = [];
-  let changes = 0;
+  if (!cursor) return [];
+  const keys: string[] = [];
   const guard = new Set<string>();
   while (cursor && result.prev.has(cursor) && !guard.has(cursor)) {
     guard.add(cursor);
+    keys.push(cursor);
     const step = result.prev.get(cursor);
     if (!step) break;
+    cursor = step.station ? `${step.station}|${step.line}` : null;
+  }
+  return keys;
+}
+
+function summarise(stationId: string, result: SearchResult, index: GraphIndex): string {
+  const keys = walkBack(stationId, result);
+  if (!keys.length) return "No transit path";
+  const lines: string[] = [];
+  let changes = 0;
+  for (const key of keys) {
+    const step = result.prev.get(key);
+    if (!step) continue;
     if (step.via && step.via !== "walk" && step.via !== "walk-in") {
       const name = index.lineName.get(step.via) ?? step.via;
       if (!lines.length || lines[lines.length - 1] !== name) {
@@ -192,13 +288,36 @@ function summarise(stationId: string, result: SearchResult, index: GraphIndex): 
         lines.push(name);
       }
     }
-    cursor = step.station ? `${step.station}|${step.line}` : null;
   }
   lines.reverse();
-  if (!lines.length) return "Walk between nearby stations";
+  if (!lines.length) return "Walk between nearby stops";
   const changeText =
     changes === 0 ? "no change" : `${changes} change${changes === 1 ? "" : "s"}`;
   return `${lines.join(" → ")} · ${changeText}`;
+}
+
+export function transitLegs(
+  originId: string,
+  result: SearchResult,
+): { legs: PathLeg[]; boardId: string; alightId: string } | null {
+  const keys = walkBack(originId, result);
+  if (!keys.length) return null;
+  const legs: PathLeg[] = [];
+  for (let i = 0; i < keys.length - 1; i += 1) {
+    const fromId = keys[i].slice(0, keys[i].indexOf("|"));
+    const toKey = keys[i + 1];
+    const toId = toKey.slice(0, toKey.indexOf("|"));
+    const step = result.prev.get(keys[i]);
+    if (!step) continue;
+    if (step.via === "walk" || step.via === "walk-in") {
+      legs.push({ fromId, toId, kind: "walk", line: null });
+    } else {
+      legs.push({ fromId, toId, kind: "ride", line: step.via });
+    }
+  }
+  const boardId = keys[0].slice(0, keys[0].indexOf("|"));
+  const alightId = keys[keys.length - 1].slice(0, keys[keys.length - 1].indexOf("|"));
+  return { legs, boardId, alightId };
 }
 
 export function searchFromPoi(poi: Poi, index: GraphIndex): SearchResult {
@@ -206,7 +325,7 @@ export function searchFromPoi(poi: Poi, index: GraphIndex): SearchResult {
 }
 
 export function journeyFromPoint(
-  origin: { lon: number; lat: number; accessMinutes: number },
+  origin: { lon: number; lat: number; accessMinutes: number; nodeId?: string },
   poi: Poi,
   index: GraphIndex,
   poiSearch: SearchResult,
@@ -223,7 +342,7 @@ export function journeyFromPoint(
       mode: "walk",
       minutes,
       label: `${Math.round(minutes)} min walk`,
-      summary: "Walk from this place to the pin.",
+      summary: "Straight-line walk estimate. The Routes tab draws the street path when it loads.",
     });
   }
   if (poi.modes.cycle) {
@@ -236,19 +355,25 @@ export function journeyFromPoint(
       mode: "cycle",
       minutes,
       label: `${Math.round(minutes)} min cycle`,
-      summary: "Cycle from this place to the pin.",
+      summary: "Straight-line cycle estimate. The Routes tab draws the street path when it loads.",
     });
   }
   if (poi.modes.transit) {
     const nearest = nearestStations(origin.lon, origin.lat, index.stationList, 1, 99)[0];
-    const rail = nearest ? poiSearch.stationMinutes.get(nearest.station.id) : undefined;
-    if (nearest && rail != null) {
+    const nodeId =
+      origin.nodeId && poiSearch.stationMinutes.has(origin.nodeId)
+        ? origin.nodeId
+        : nearest?.station.id;
+    const rail = nodeId ? poiSearch.stationMinutes.get(nodeId) : undefined;
+    const node = nodeId ? index.nodes.get(nodeId) : undefined;
+    if (nodeId && rail != null) {
       const minutes = origin.accessMinutes + rail;
+      const place = node?.name ?? nearest?.station.name ?? "the station";
       modes.push({
         mode: "transit",
         minutes,
         label: `${Math.round(minutes)} min transit`,
-        summary: `${Math.round(origin.accessMinutes)} min to ${nearest.station.name}. ${summarise(nearest.station.id, poiSearch, index)}.`,
+        summary: `${Math.round(origin.accessMinutes)} min to ${place}. ${summarise(nodeId, poiSearch, index)}.`,
       });
     }
   }

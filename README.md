@@ -27,8 +27,8 @@ npm run preview
 - The main view scores station hubs. A hub is a station and the area within a 5 to 10 minute walk.
 - You can switch the map between Stations and Boroughs.
 - The station view draws a Voronoi zone around each station. The zone stops at 1.35 km and at the Greater London boundary.
-- You can switch the map between 2D and 3D. In 3D, the zone height follows the score.
-- Click a zone, a station, a borough, or a ranking row to open the detail panel. The map moves to that place.
+- You can switch the map between 2D and 3D. In 3D, the zone height follows the score. The 3D view hides the station dots.
+- Click a zone, a station, a borough, or a ranking row to open the detail panel. The map draws the routes from that place to the pins.
 - Focus results zooms to the qualifying stations and the pins. All London zooms out to Greater London.
 - The map zooms to the results when you apply a preset, move a pin, or change a travel or budget limit.
 - You can show or hide the borough lines and the station dots.
@@ -40,7 +40,7 @@ npm run preview
 - Drag the score factors, or use the Up and Down buttons, to set factor priority. You can turn a factor off.
 - The default limit mode is minutes. You can switch the limit mode to km.
 - The app uses the fastest allowed mode for the time limit and for the proximity score.
-- You can choose a home size: a room, or a home for 1, 2, 3, or 4 or more people.
+- The default household is a 2-bed shared by 2. You can also choose a room in a flatshare, a whole 1-bed flat, a 3-bed shared by 3, or a 4+ bed shared by 4 or more.
 - The app shows rent per bed per month. It also shows the total monthly rent.
 - You can set a maximum rent per bed and a maximum monthly rent.
 - You can sort the list by score or by rent per bed.
@@ -48,6 +48,8 @@ npm run preview
   - Work at London Bridge, maximum 15 minutes, all three modes on.
   - Hockey at Alexandra Palace, maximum 45 minutes, public transport and walking on, cycling off.
   - Paddington, maximum 30 minutes, all three modes on.
+  - Household: 2-bed shared by 2.
+- A fresh load with no address settings uses the 2-bed shared household.
 - The address bar stores the current settings.
 
 ## Score method
@@ -70,29 +72,37 @@ A place is Pareto-optimal when no other open place is at least as good on every 
 
 ## Travel times
 
-Walking time uses 4.8 km/h. Cycling time uses 15.5 km/h. Both times multiply the straight-line distance by 1.25.
+The ranking uses a straight-line walking time and a straight-line cycling time. Walking uses 4.8 km/h. Cycling uses 15.5 km/h. Both times multiply the straight-line distance by 1.25.
 
-Transit time uses Dijkstra search on `public/data/london/transit-graph.json`.
+When you open a place, the Routes tab asks a public street router for the walking path and the cycling path. The app tries Valhalla at `valhalla1.openstreetmap.de` first. If that request fails, the app tries BRouter. The tab shows the routed duration and names the router. If both requests fail, the map draws a straight line and labels it as approximate. The app caches a successful street route in the browser.
+
+Transit time uses Dijkstra search on `public/data/london/transit-graph.json` and `public/data/london/bus-graph.json`.
 
 - A station hub journey adds 6 minutes to reach the station. This is the midpoint of a 5 to 10 minute walk.
 - The first boarding adds 2 minutes.
 - A line change adds 4 minutes.
-- The journey ends with a walk from the arrival station to the pin.
+- The journey ends with a walk from the arrival stop to the pin.
 - Tube edges use TfL FOI inter-station running times from 2011 when both station names match.
-- Other edges use straight-line distance and a documented mode speed. Those times are estimates. They are not a timetable and not a live journey plan.
+- Other rail edges use straight-line distance and a documented mode speed. Those times are estimates. They are not a timetable and not a live journey plan.
+- Bus edges use TfL route sequences. The ride time uses the stop-to-stop distance at 14 km/h.
+- A rail station links to bus stops within 320 m.
 
-The detail panel shows each allowed mode, the best mode, the minute limit, and a pass or fail result. For public transport it shows the line summary, the changes, and the walk legs.
+The map draws the transit path along TfL line geometry. Each rail line uses its official colour. A bus leg uses TfL bus red. A walk leg is dashed. A white dot marks a change. The Routes tab has an All chip and one chip for each pin. A pin chip highlights that pin and fits the map to its routes. The route legend names the line colours, the bus colour, the walk style, the cycle style, and the approximate style.
+
+The map draws a route only for a mode that is on for that pin. The Hockey pin has cycling off, so the map draws no cycle route to Alexandra Palace.
 
 ## Detail panel
 
-The detail panel opens when you click a zone, a station, a borough, or a ranking row.
+The detail panel opens when you click a zone, a station, a borough, or a ranking row. The panel has four tabs. Routes is the first tab.
 
-- Getting to your places shows the travel time for each allowed mode.
-- Why this score shows the raw value, the 0 to 100 sub-score, the derived weight, the points, and the London median. The points add up to the score.
-- Groceries lists stores within 800 m, with size, walk time, and today's hours.
-- Data behind it shows rent, crime, wellbeing, green cover, PTAL, and the source and date of each dataset. The panel marks estimates and fallbacks.
+- Routes shows the journeys and the pin chips.
+- Groceries lists stores within 800 m.
+- Score shows the overall score, the rank, and one comparison row for each factor.
+- Rent & data shows the household rent, the listing evidence, and the other place data.
 
 A borough panel also lists the best stations in that borough.
+
+The Score tab keeps the overall score and the rank at the top. Each factor row shows the raw value and two bars. The London bar marks the London median. The shortlist bar marks the median of the places that pass the current filters. Right means better. A cheaper rent, a lower crime rate, and a stronger commute score sit further right. The row also says what share of London and of the shortlist the place beats. The weights stay in the collapsed note How the total is calculated.
 
 ## Grocery index
 
@@ -105,26 +115,33 @@ The grocery file is `public/data/london/groceries.json`.
 - A late store stays open until midnight or later. A 24 hour store is open all day.
 - Walk time uses 4.8 km/h and the 1.25 route factor. The nearby list uses a 400 m ring and an 800 m ring.
 - The grocery index gives weight 0.45 to the walk to the nearest large store, 0.20 to a nearby discounter, 0.15 to store variety, and 0.20 to late-night access.
-- You can show grocery markers on the map. Large and small stores use different sizes. Late and 24 hour stores use a separate colour.
+- When you select a place, the map shows grocery markers within 1.2 km. A big store uses a larger marker. The marker colour shows today's closing time: dark green for 24 hours, green for a close after midnight, yellow-green for a close by 11pm, amber for a close by 10pm, and red for an earlier close.
+- The Groceries tab lists brand, big or small, walk time, today's hours, and close time. You can sort the list.
 - You can require a large supermarket within a walk time, and a store that stays open until midnight or later within a walk time.
 
 ## Rent
 
-The home-size control sets the bedroom count and the number of people.
+The household control sets the bedroom count and the number of people.
 
 - Room in a flatshare uses the room rent and divides by 1.
-- 1 bed divides by 1.
-- 2 bed divides by 2.
-- 3 bed divides by 3.
-- 4+ bed uses the ONS four-or-more bedroom median and divides by 4.
+- Whole 1-bed flat (just me) divides by 1.
+- 2-bed shared by 2 divides by 2.
+- 3-bed shared by 3 divides by 3.
+- 4+ bed shared by 4+ uses the ONS four-or-more bedroom median and divides by 4.
+
+The listing bedroom count sets the home size. A share or room listing with rent at or below £2,500 counts as a room. A studio or a listing with 0 or 1 bedroom counts as a whole 1-bed flat.
 
 Station rent uses public listing files and official baselines.
 
 1. The build collects listings within 800 m of the station for the selected bedroom count.
 2. The build moves older asking rents to November 2026 with the ONS London private rent price.
 3. The build removes outlier rents.
-4. The build blends the listing median toward the district baseline. The listing weight is `n / (n + 6)`, where `n` is the listing count. A small sample stays close to the baseline.
+4. The build blends the listing median toward the district baseline. The listing weight is `n / (n + 18)`, where `n` is the listing count. A small sample stays close to the baseline.
 5. If no listing lies within 800 m, the app uses the ONS postcode-district median, then the MSOA-scaled estimate, then the borough median.
+
+The Rent tab shows the listing count, the listing median, the £/bed interquartile range, the bedroom rule, and the ONS district median next to the listing figure.
+
+Asking rents sit above the ONS district median. Across stations with both figures, the median 1-bed listing is about 15% above the district median. ONS medians include existing tenancies. The listings are asking prices. The November 2026 time adjustment also moves older rents past the ONS district period, which ends in March 2026. The blend therefore gives the ONS baseline more weight than the earlier `n / (n + 6)` rule.
 
 The app shows a confidence mark: High, Medium, or Low. The mark uses listing count, listing date, and rent spread. Where at least 4 listings exist, the app shows the £/bed interquartile range.
 
@@ -153,6 +170,7 @@ The files in `public/data/london/` come from `scripts/fetch-london-data.py` and 
 | Green cover | GLA Green Cover | 2024 |
 | Borough PTAL | TfL | 2015 |
 | Station coordinates and line links | TfL route sequences | Download date of the data build |
+| Bus stops, route sequences, and line geometry | TfL Unified API | Download date of the data build |
 | Tube running times | TfL FOI inter-station database | 2011 |
 | Listing asking rents | Combined public Rightmove, Zoopla, OpenRent, SpareRoom, and OnTheMarket files | March 2023 to December 2026 |
 | London private rent price index | ONS Price Index of Private Rents | November 2026 |
@@ -184,6 +202,8 @@ The London files follow a city schema:
 - `public/data/<city>/boroughs.geojson` holds borough boundaries.
 - `public/data/<city>/stations.json` holds station hubs.
 - `public/data/<city>/transit-graph.json` holds the station graph.
+- `public/data/<city>/bus-graph.json` holds bus stops, bus edges, and station links.
+- `public/data/<city>/line-shapes.json` holds TfL line geometry for the route draw.
 - `public/data/<city>/groceries.json` holds grocery stores and opening hours.
 - `public/data/<city>/rent-sources.json` lists the rental listing datasets.
 

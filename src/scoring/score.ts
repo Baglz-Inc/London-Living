@@ -397,7 +397,12 @@ export function scoreStations(
       poiId: poi.id,
       name: poi.name,
       journey: journeyFromPoint(
-        { lon: station.lon, lat: station.lat, accessMinutes },
+        {
+          lon: station.lon,
+          lat: station.lat,
+          accessMinutes,
+          nodeId: station.id,
+        },
         poi,
         graph,
         searches[index],

@@ -11,7 +11,7 @@ import {
 import type { GroceryStore } from "../city/grocerySchema";
 import type { BoroughGeometry, CityBundle, StationRecord } from "../city/schema";
 import { activeScoreRange, formatScore, scoreColour, scoreHeight } from "../scoring/colour";
-import { todayHours } from "../scoring/grocery";
+import { CLOSE_COLOURS, closeBand, todayHours } from "../scoring/grocery";
 import { haversineKm } from "../scoring/geo";
 import type { AreaScore } from "../scoring/score";
 import { buildVoronoiZones, nearestOpenStation, paintZones } from "../scoring/zones";
@@ -34,6 +34,11 @@ interface MapViewProps {
   dimension: DimensionMode;
   focusMode: "results" | "london";
   focusNonce: number;
+  routes: GeoJSON.FeatureCollection;
+  routeChanges: GeoJSON.FeatureCollection;
+  routeBounds: [number, number, number, number] | null;
+  routeFitKey: string;
+  fitPlace: boolean;
   onSelect: (id: string) => void;
   onHover: (id: string | null) => void;
   onPlace: (lat: number, lon: number) => void;
@@ -96,6 +101,11 @@ export default function MapView({
   dimension,
   focusMode,
   focusNonce,
+  routes,
+  routeChanges,
+  routeBounds,
+  routeFitKey,
+  fitPlace,
   onSelect,
   onHover,
   onPlace,
@@ -217,6 +227,8 @@ export default function MapView({
           open24h: store.open24h,
           hours: todayHours(store),
           estimated: store.hoursEstimated,
+          closeBand: closeBand(store),
+          color: CLOSE_COLOURS[closeBand(store)],
         },
         geometry: { type: "Point" as const, coordinates: [store.lon, store.lat] },
       }));
@@ -273,6 +285,8 @@ export default function MapView({
       map.addSource("zones", { type: "geojson", data: emptyCollection() });
       map.addSource("stations", { type: "geojson", data: emptyCollection() });
       map.addSource("groceries", { type: "geojson", data: emptyCollection() });
+      map.addSource("routes", { type: "geojson", data: emptyCollection() });
+      map.addSource("route-changes", { type: "geojson", data: emptyCollection() });
 
       map.addLayer({
         id: "borough-fill",
@@ -345,6 +359,40 @@ export default function MapView({
         },
       });
       map.addLayer({
+        id: "route-solid",
+        type: "line",
+        source: "routes",
+        filter: ["==", ["get", "dashed"], false],
+        paint: {
+          "line-color": ["get", "color"],
+          "line-width": 4,
+          "line-opacity": 0.92,
+        },
+      });
+      map.addLayer({
+        id: "route-dash",
+        type: "line",
+        source: "routes",
+        filter: ["==", ["get", "dashed"], true],
+        paint: {
+          "line-color": ["get", "color"],
+          "line-width": 3,
+          "line-opacity": 0.9,
+          "line-dasharray": [1.4, 1.2],
+        },
+      });
+      map.addLayer({
+        id: "route-changes",
+        type: "circle",
+        source: "route-changes",
+        paint: {
+          "circle-radius": 5,
+          "circle-color": "#ffffff",
+          "circle-stroke-color": "#10262c",
+          "circle-stroke-width": 2,
+        },
+      });
+      map.addLayer({
         id: "station-dots",
         type: "circle",
         source: "stations",
@@ -362,16 +410,7 @@ export default function MapView({
         source: "groceries",
         paint: {
           "circle-radius": ["case", ["==", ["get", "sizeClass"], "large"], 7, 4.5],
-          "circle-color": [
-            "case",
-            ["get", "open24h"],
-            "#1d4ed8",
-            ["get", "lateNight"],
-            "#7c3aed",
-            ["==", ["get", "sizeClass"], "large"],
-            "#0f766e",
-            "#f59e0b",
-          ],
+          "circle-color": ["get", "color"],
           "circle-stroke-color": "#ffffff",
           "circle-stroke-width": 1.4,
         },
@@ -464,6 +503,8 @@ export default function MapView({
     setSource(map, "zones", paintedZones as unknown as GeoJSON.FeatureCollection);
     setSource(map, "stations", stationData);
     setSource(map, "groceries", groceryData);
+    setSource(map, "routes", routes);
+    setSource(map, "route-changes", routeChanges);
 
     const stationsView = view === "stations";
     const flat = dimension === "2d";
@@ -473,13 +514,18 @@ export default function MapView({
     setVisible(map, "zone-fill", stationsView && flat);
     setVisible(map, "zone-extrusion", stationsView && !flat);
     setVisible(map, "zone-line", stationsView);
-    setVisible(map, "station-dots", stationsView && showStationDots);
+    setVisible(map, "station-dots", stationsView && showStationDots && flat);
     setVisible(map, "grocery-dots", showGroceries);
+    setVisible(map, "route-solid", routes.features.length > 0);
+    setVisible(map, "route-dash", routes.features.length > 0);
+    setVisible(map, "route-changes", routeChanges.features.length > 0);
   }, [
     boroughData,
     paintedZones,
     stationData,
     groceryData,
+    routes,
+    routeChanges,
     view,
     dimension,
     showBoundaries,
@@ -547,6 +593,24 @@ export default function MapView({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !ready || !selectedId) return;
+    if (routeBounds && !fitPlace) {
+      const pitch = dimension === "3d" ? 52 : 0;
+      const bearing = dimension === "3d" ? -15 : 0;
+      map.fitBounds(
+        [
+          [routeBounds[0], routeBounds[1]],
+          [routeBounds[2], routeBounds[3]],
+        ],
+        {
+          padding: { top: 88, bottom: 80, left: 48, right: 460 },
+          duration: 700,
+          maxZoom: 14.2,
+          pitch,
+          bearing,
+        },
+      );
+      return;
+    }
     const row = scoresRef.current.find((item) => item.id === selectedId);
     if (!row) return;
     const center: [number, number] = row.station
@@ -557,7 +621,7 @@ export default function MapView({
       zoom: Math.max(map.getZoom(), row.station ? 13.4 : 11.6),
       duration: 700,
     });
-  }, [selectedId, ready]);
+  }, [selectedId, ready, routeBounds, routeFitKey, dimension, fitPlace]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -600,17 +664,46 @@ export default function MapView({
           </span>
           <span>Dim zone: low rent confidence</span>
         </div>
+        {routes.features.length ? (
+          <div className="legend-keys">
+            <span>
+              <i className="swatch route-line" /> Rail line colour
+            </span>
+            <span>
+              <i className="swatch route-bus" /> Bus
+            </span>
+            <span>
+              <i className="swatch route-walk" /> Walk, dashed
+            </span>
+            <span>
+              <i className="swatch route-cycle" /> Cycle
+            </span>
+            <span>
+              <i className="swatch route-approx" /> Approximate path
+            </span>
+            <span>
+              <i className="swatch route-change" /> Change
+            </span>
+          </div>
+        ) : null}
         {showGroceries ? (
           <div className="legend-keys">
             <span>
-              <i className="swatch store-large" /> Large store
+              <i className="swatch close-24" /> Open 24 hours
             </span>
             <span>
-              <i className="swatch store-small" /> Small store
+              <i className="swatch close-midnight" /> Open past midnight
             </span>
             <span>
-              <i className="swatch store-late" /> Late or 24 hours
+              <i className="swatch close-11" /> Open until 11pm
             </span>
+            <span>
+              <i className="swatch close-10" /> Open until 10pm
+            </span>
+            <span>
+              <i className="swatch close-early" /> Closes earlier
+            </span>
+            <span>Large markers are big stores. Small markers are small stores.</span>
           </div>
         ) : null}
         {dimension === "3d" ? <div className="legend-note">Height = score</div> : null}

@@ -30,7 +30,7 @@ function normaliseOrder(raw: string[] | null, fallback: FactorId[]): FactorId[] 
 export function starterState(city: CityBundle): AppState {
   const starter = city.defaults.starterPoi;
   return {
-    flatSize: "oneBed",
+    flatSize: "twoBed",
     maxRent: null,
     maxPerBed: null,
     factorOrder: [...PRESETS[1].factorOrder],

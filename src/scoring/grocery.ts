@@ -38,6 +38,49 @@ export function todayHours(store: GroceryStore, now = new Date()): string {
   return day.label;
 }
 
+export type CloseBand = "h24" | "midnight" | "late11" | "late10" | "early" | "closed";
+
+export const CLOSE_COLOURS: Record<CloseBand, string> = {
+  h24: "#14532d",
+  midnight: "#16a34a",
+  late11: "#84cc16",
+  late10: "#f59e0b",
+  early: "#dc2626",
+  closed: "#94a3b8",
+};
+
+export function todayCloseMinutes(store: GroceryStore, now = new Date()): number | null {
+  if (store.open24h) return 24 * 60;
+  const mondayIndex = (now.getDay() + 6) % 7;
+  const day = store.week[mondayIndex];
+  if (!day || day.closed || day.close == null) return null;
+  return day.close;
+}
+
+export function closeBand(store: GroceryStore, now = new Date()): CloseBand {
+  if (store.open24h) return "h24";
+  const mondayIndex = (now.getDay() + 6) % 7;
+  const day = store.week[mondayIndex];
+  if (!day || day.closed || day.close == null || day.open == null) return "closed";
+  if (day.close > 24 * 60 || day.close < day.open) return "midnight";
+  if (day.close >= 23 * 60) return "late11";
+  if (day.close >= 22 * 60) return "late10";
+  return "early";
+}
+
+export function closeTimeLabel(store: GroceryStore, now = new Date()): string {
+  if (store.open24h) return "Open 24 hours";
+  const close = todayCloseMinutes(store, now);
+  if (close == null) return "Closed today";
+  const minutes = close % (24 * 60);
+  const hour = Math.floor(minutes / 60);
+  const minute = minutes % 60;
+  const stamp = `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+  return close > 24 * 60 || close < (store.week[(now.getDay() + 6) % 7]?.open ?? 0)
+    ? `Closes ${stamp} after midnight`
+    : `Closes ${stamp}`;
+}
+
 export function summariseGroceries(
   lon: number,
   lat: number,

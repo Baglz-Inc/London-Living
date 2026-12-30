@@ -11,7 +11,7 @@ from pathlib import Path
 
 CACHE = Path(__file__).resolve().parent / ".cache"
 LISTING_RADIUS_KM = 0.8
-SHRINK_K = 6
+SHRINK_K = 18
 TARGET_MONTH = "2026-11"
 BEDS = {"room": 1, "oneBed": 1, "twoBed": 2, "threeBed": 3, "fourBed": 4}
 
