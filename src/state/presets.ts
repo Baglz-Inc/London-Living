@@ -14,7 +14,7 @@ export interface Preset {
   maxPerBed?: number | null;
   largeWalkMin?: number | null;
   lateWalkMin?: number | null;
-  pois?: Array<Omit<Poi, "id">>;
+  pois?: Array<Omit<Poi, "id" | "enabled"> & { enabled?: boolean }>;
 }
 
 export const PRESETS: Preset[] = [
@@ -153,6 +153,7 @@ export function resolvePresetPois(
       lon: station?.lon ?? poi.lon,
       weight: weights[index] ?? 0,
       modes: { ...poi.modes },
+      enabled: true,
     };
   });
 }

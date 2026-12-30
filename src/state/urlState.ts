@@ -86,6 +86,7 @@ function encodePoi(poi: Poi): string {
     km,
     mins,
     encodeModes(poi.modes),
+    poi.enabled === false ? "0" : "1",
   ].join("~");
 }
 
@@ -109,12 +110,28 @@ function decodePoi(raw: string): Poi | null {
     maxDistanceKm: km != null && Number.isFinite(km) ? km : null,
     maxTravelMin: mins != null && Number.isFinite(mins) ? mins : null,
     modes: decodeModes(parts[6]),
+    enabled: parts[7] !== "0",
   };
 }
 
+export function poiIsOn(poi: Poi): boolean {
+  return poi.enabled !== false;
+}
+
 export function withPoiWeights(pois: Poi[]): Poi[] {
-  const weights = rocWeights(pois.length);
-  return pois.map((poi, index) => ({ ...poi, weight: weights[index] ?? 0 }));
+  const enabled = pois.filter(poiIsOn);
+  const weights = rocWeights(enabled.length);
+  let cursor = 0;
+  return pois.map((poi) => {
+    if (!poiIsOn(poi)) return { ...poi, enabled: false, weight: 0 };
+    const weight = weights[cursor] ?? 0;
+    cursor += 1;
+    return { ...poi, enabled: true, weight };
+  });
+}
+
+export function activePois(pois: Poi[]): Poi[] {
+  return withPoiWeights(pois).filter(poiIsOn);
 }
 
 export function readState(

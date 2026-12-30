@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import type { GroceryBundle } from "./city/grocerySchema";
-import type { BusGraph, LineShapes } from "./city/routeSchema";
+import type { BusGraph, EdgeShapes, LineShapes } from "./city/routeSchema";
 import type {
   BoroughGeometry,
   CityBundle,
@@ -16,6 +16,7 @@ import PlaceDetail from "./components/PlaceDetail";
 import ModeToggles from "./components/ModeToggles";
 import { buildDrawnRoutes } from "./scoring/drawRoutes";
 import { buildFlowMap, emptyFlowMap } from "./scoring/flowMap";
+import { HUB_LIST_LIMIT, hubOnLine, type KeyHub } from "./scoring/hubs";
 import { haversineKm } from "./scoring/geo";
 import { clearlyOverLimit } from "./scoring/visibleModes";
 import { summariseGroceries, type GrocerySummary } from "./scoring/grocery";
@@ -27,7 +28,7 @@ import {
   fetchStreetRoute,
   type StreetRoute,
 } from "./scoring/streetRoute";
-import { buildGraphIndex, searchFromPoi, transitLegs } from "./scoring/travel";
+import { buildGraphIndex, searchFromPoi, transitLegs, type SearchResult } from "./scoring/travel";
 import { PRESETS, resolvePresetPois } from "./state/presets";
 import {
   FACTOR_LABELS,
@@ -36,7 +37,7 @@ import {
   type Poi,
 } from "./state/types";
 import { DEFAULT_MODES } from "./state/types";
-import { newPoiId, readState, withPoiWeights, writeState } from "./state/urlState";
+import { activePois, newPoiId, poiIsOn, readState, withPoiWeights, writeState } from "./state/urlState";
 
 function money(value: number | null | undefined): string {
   if (value == null) return "Not published";
@@ -57,6 +58,7 @@ export default function App() {
   const [graphData, setGraphData] = useState<TransitGraph | null>(null);
   const [groceries, setGroceries] = useState<GroceryBundle | null>(null);
   const [lineShapes, setLineShapes] = useState<LineShapes | null>(null);
+  const [edgeShapes, setEdgeShapes] = useState<EdgeShapes | null>(null);
   const [busGraph, setBusGraph] = useState<BusGraph | null>(null);
   const [streetRoutes, setStreetRoutes] = useState<Record<string, StreetRoute>>({});
   const [detailTab, setDetailTab] = useState<"routes" | "groceries" | "score" | "rent">(
@@ -85,6 +87,12 @@ export default function App() {
   const [flowPoiId, setFlowPoiId] = useState<string | null>(null);
   const [highlightLine, setHighlightLine] = useState<string | null>(null);
   const [hoverLine, setHoverLine] = useState<string | null>(null);
+  const [highlightHub, setHighlightHub] = useState<string | null>(null);
+  const [keyHubs, setKeyHubs] = useState<KeyHub[]>([]);
+  const [hubsLoading, setHubsLoading] = useState(false);
+  const hubWorker = useRef<Worker | null>(null);
+  const hubRequest = useRef(0);
+  const poiSearchCache = useRef(new Map<string, { key: string; result: SearchResult }>());
 
   const rememberSidebar = () => {
     if (tabPanelRef.current) {
@@ -117,17 +125,21 @@ export default function App() {
       fetch("/data/london/line-shapes.json").then((response) =>
         response.ok ? (response.json() as Promise<LineShapes>) : null,
       ),
+      fetch("/data/london/edge-shapes.json").then((response) =>
+        response.ok ? (response.json() as Promise<EdgeShapes>) : null,
+      ),
       fetch("/data/london/bus-graph.json").then((response) =>
         response.ok ? (response.json() as Promise<BusGraph>) : null,
       ),
     ])
-      .then(([nextCity, nextGeometry, nextStations, nextGraph, nextGroceries, nextShapes, nextBuses]) => {
+      .then(([nextCity, nextGeometry, nextStations, nextGraph, nextGroceries, nextShapes, nextEdgeShapes, nextBuses]) => {
         setCity(nextCity);
         setGeometry(nextGeometry);
         setStationsBundle(nextStations);
         setGraphData(nextGraph);
         setGroceries(nextGroceries);
         setLineShapes(nextShapes);
+        setEdgeShapes(nextEdgeShapes);
         setBusGraph(nextBuses);
         setState(readState(nextCity, nextStations.stations));
       })
@@ -161,7 +173,7 @@ export default function App() {
   }, [groceries, stationsBundle, city]);
 
   const poiTravelKey = state
-    ? withPoiWeights(state.pois)
+    ? state.pois
         .map(
           (poi) =>
             `${poi.id}:${poi.lat.toFixed(5)}:${poi.lon.toFixed(5)}:${poi.modes.transit}${poi.modes.walk}${poi.modes.cycle}`,
@@ -169,20 +181,47 @@ export default function App() {
         .join("|")
     : "";
 
-  const poiSearches = useMemo(() => {
-    if (!graph || !state) return [];
-    return withPoiWeights(state.pois).map((poi) => searchFromPoi(poi, graph));
-  }, [graph, poiTravelKey]);
+  const enabledPoiKey = state
+    ? state.pois.map((poi) => `${poi.id}:${poiIsOn(poi) ? 1 : 0}`).join("|")
+    : "";
+
+  const scoredPois = useMemo(() => (state ? activePois(state.pois) : []), [state?.pois, enabledPoiKey]);
+
+  const poiSearchById = useMemo(() => {
+    const map = new Map<string, SearchResult>();
+    if (!graph || !state) return map;
+    const live = new Set<string>();
+    for (const poi of state.pois) {
+      live.add(poi.id);
+      const key = `${poi.lat.toFixed(5)}:${poi.lon.toFixed(5)}:${poi.modes.transit}${poi.modes.walk}${poi.modes.cycle}`;
+      const cached = poiSearchCache.current.get(poi.id);
+      if (cached && cached.key === key) {
+        map.set(poi.id, cached.result);
+        continue;
+      }
+      const result = searchFromPoi(poi, graph);
+      poiSearchCache.current.set(poi.id, { key, result });
+      map.set(poi.id, result);
+    }
+    for (const id of [...poiSearchCache.current.keys()]) {
+      if (!live.has(id)) poiSearchCache.current.delete(id);
+    }
+    return map;
+  }, [graph, poiTravelKey, state?.pois]);
+
+  const poiSearches = useMemo(
+    () => scoredPois.map((poi) => poiSearchById.get(poi.id)).filter((item): item is SearchResult => Boolean(item)),
+    [scoredPois, poiSearchById],
+  );
 
   const stationBase = useMemo(() => {
     if (!city || !state || !stationsBundle || !graph || !graphData || !weights) {
       return [];
     }
-    const pois = withPoiWeights(state.pois);
     return scoreStations(
       stationsBundle.stations,
       city.areas,
-      pois,
+      scoredPois,
       weights,
       state.flatSize,
       null,
@@ -195,13 +234,13 @@ export default function App() {
       { largeWalkMin: null, lateWalkMin: null },
       poiSearches,
     );
-  }, [city, stationsBundle, graph, graphData, weights, groceryById, poiTravelKey, state?.flatSize]);
+  }, [city, stationsBundle, graph, graphData, weights, groceryById, poiTravelKey, enabledPoiKey, state?.flatSize, scoredPois, poiSearches]);
 
   const stationScores = useMemo(() => {
     if (!state) return [];
     return applyScoreLimits(
       stationBase,
-      withPoiWeights(state.pois),
+      scoredPois,
       state.flatSize,
       state.maxPerBed,
       state.constraintMode,
@@ -210,7 +249,7 @@ export default function App() {
     );
   }, [
     stationBase,
-    state?.pois,
+    scoredPois,
     state?.flatSize,
     state?.maxPerBed,
     state?.constraintMode,
@@ -226,7 +265,7 @@ export default function App() {
     return scoreAreas(
       city.areas,
       geometry,
-      withPoiWeights(state.pois),
+      scoredPois,
       weights,
       state.flatSize,
       null,
@@ -238,14 +277,14 @@ export default function App() {
       { largeWalkMin: null, lateWalkMin: null },
       poiSearches,
     );
-  }, [city, geometry, graph, weights, groceryById, poiTravelKey, state?.flatSize]);
+  }, [city, geometry, graph, weights, groceryById, poiTravelKey, enabledPoiKey, state?.flatSize, scoredPois, poiSearches]);
 
   const scores = useMemo(() => {
     if (!state) return [];
     if (state.view === "stations") return stationScores;
     return applyScoreLimits(
       boroughBase,
-      withPoiWeights(state.pois),
+      scoredPois,
       state.flatSize,
       state.maxPerBed,
       state.constraintMode,
@@ -256,7 +295,7 @@ export default function App() {
     boroughBase,
     stationScores,
     state?.view,
-    state?.pois,
+    scoredPois,
     state?.flatSize,
     state?.maxPerBed,
     state?.constraintMode,
@@ -279,7 +318,7 @@ export default function App() {
         state.pois
           .map(
             (poi) =>
-              `${poi.id}:${poi.lat.toFixed(5)}:${poi.lon.toFixed(5)}:${poi.maxTravelMin ?? ""}:${poi.maxDistanceKm ?? ""}:${poi.modes.transit}${poi.modes.walk}${poi.modes.cycle}`,
+              `${poi.id}:${poi.lat.toFixed(5)}:${poi.lon.toFixed(5)}:${poi.maxTravelMin ?? ""}:${poi.maxDistanceKm ?? ""}:${poi.modes.transit}${poi.modes.walk}${poi.modes.cycle}:${poiIsOn(poi) ? 1 : 0}`,
           )
           .join("|"),
       ].join(";")
@@ -296,11 +335,12 @@ export default function App() {
   const flowMap = useMemo(() => {
     if (sidebarTab !== "lines" || !graph || !state) return emptyFlowMap();
     return buildFlowMap({
-      pois: withPoiWeights(state.pois),
+      pois: scoredPois,
       searches: poiSearches,
       stations: stationScores,
       graph,
       shapes: lineShapes,
+      edgeShapes,
       scope: flowScope,
       weightByScore: flowWeightScore,
       poiId: flowPoiId,
@@ -308,10 +348,11 @@ export default function App() {
   }, [
     sidebarTab,
     graph,
-    state?.pois,
+    scoredPois,
     poiSearches,
     stationScores,
     lineShapes,
+    edgeShapes,
     flowScope,
     flowWeightScore,
     flowPoiId,
@@ -337,6 +378,74 @@ export default function App() {
     return bounds;
   }, [flowMap]);
 
+  const selectedHub = highlightHub ? (keyHubs.find((hub) => hub.id === highlightHub) ?? null) : null;
+  const selectedLineStations = highlightHub
+    ? (selectedHub?.dependents ?? [])
+    : highlightLine
+      ? (flowMap.lineStations[highlightLine] ?? [])
+      : [];
+  const listedLineStations =
+    flowScope === "all" ? selectedLineStations.slice(0, 20) : selectedLineStations;
+  const flowStations = useMemo<GeoJSON.FeatureCollection>(() => {
+    const rows = highlightHub
+      ? (keyHubs.find((hub) => hub.id === highlightHub)?.dependents ?? [])
+      : highlightLine
+        ? (flowMap.lineStations[highlightLine] ?? [])
+        : [];
+    return {
+      type: "FeatureCollection",
+      features: rows.map((station) => ({
+        type: "Feature",
+        properties: {
+          id: station.id,
+          name: station.name,
+          rank: station.rank,
+          score: station.score,
+        },
+        geometry: { type: "Point", coordinates: [station.lon, station.lat] },
+      })),
+    };
+  }, [flowMap, highlightLine, highlightHub, keyHubs]);
+
+  const hubScopeStations = useMemo(() => {
+    const rows = stationScores
+      .filter((row) => row.kind === "station" && (flowScope === "all" || !row.excluded))
+      .sort((a, b) => b.score - a.score);
+    return rows.map((row, index) => ({
+      id: row.id,
+      name: row.name,
+      rank: index + 1,
+      score: row.score,
+    }));
+  }, [stationScores, flowScope]);
+
+  const flowHubs = useMemo<GeoJSON.FeatureCollection>(() => {
+    const shown = keyHubs.slice(0, HUB_LIST_LIMIT);
+    const maxImportance = shown[0]?.importance ?? 1;
+    const activeLine = hoverLine ?? highlightLine;
+    return {
+      type: "FeatureCollection",
+      features: shown.map((hub, index) => {
+        const onLine = activeLine ? hubOnLine(hub, activeLine) : true;
+        const selected = highlightHub === hub.id;
+        return {
+          type: "Feature",
+          properties: {
+            id: hub.id,
+            name: hub.name,
+            extraMinutes: hub.extraMinutes,
+            throughShare: hub.throughShare,
+            radius: 11 + 16 * (hub.importance / Math.max(maxImportance, 1e-6)),
+            opacity: selected || onLine ? 0.95 : 0.22,
+            label: index < 4,
+            selected,
+          },
+          geometry: { type: "Point", coordinates: [hub.lon, hub.lat] },
+        };
+      }),
+    };
+  }, [keyHubs, hoverLine, highlightLine, highlightHub]);
+
   const drawnRoutes = useMemo(() => {
     const empty = {
       lines: { type: "FeatureCollection" as const, features: [] },
@@ -358,22 +467,70 @@ export default function App() {
         };
     return buildDrawnRoutes({
       origin,
-      pois: withPoiWeights(state.pois),
+      pois: scoredPois,
       journeys: new Map(selected.poiJourneys.map((item) => [item.poiId, item.journey])),
       graph,
       searches: drawSearches,
-      shapes: lineShapes,
+      edgeShapes,
       street: new Map(Object.entries(streetRoutes)),
       streetRecord: streetRoutes,
       focusPoiId: routePoiId === "all" ? null : routePoiId,
     });
-  }, [selected, graph, state, drawSearches, lineShapes, streetRoutes, routePoiId]);
+  }, [selected, graph, state, scoredPois, drawSearches, edgeShapes, streetRoutes, routePoiId]);
 
   useEffect(() => {
     setDetailTab("routes");
     setRoutePoiId("all");
     setStreetRoutes({});
   }, [state?.selectedId]);
+
+  useEffect(() => {
+    if (!stationsBundle || !graphData) return;
+    const worker = new Worker(new URL("./scoring/hubWorker.ts", import.meta.url), { type: "module" });
+    hubWorker.current = worker;
+    worker.postMessage({
+      type: "init",
+      stations: stationsBundle.stations,
+      graph: graphData,
+      buses: busGraph,
+    });
+    worker.onmessage = (event: MessageEvent<{ type: string; requestId: number; hubs: KeyHub[] }>) => {
+      if (event.data.type !== "result" || event.data.requestId !== hubRequest.current) return;
+      setKeyHubs(event.data.hubs);
+      setHubsLoading(false);
+    };
+    return () => {
+      worker.terminate();
+      hubWorker.current = null;
+    };
+  }, [stationsBundle, graphData, busGraph]);
+
+  useEffect(() => {
+    if (sidebarTab !== "lines" || !state || !hubWorker.current) {
+      if (sidebarTab !== "lines") {
+        setKeyHubs([]);
+        setHubsLoading(false);
+      }
+      return;
+    }
+    const requestId = hubRequest.current + 1;
+    hubRequest.current = requestId;
+    setHubsLoading(true);
+    hubWorker.current.postMessage({
+      type: "compute",
+      requestId,
+      pois: scoredPois,
+      stations: hubScopeStations,
+      weightByScore: flowWeightScore,
+      poiId: flowPoiId,
+    });
+  }, [sidebarTab, scoredPois, hubScopeStations, flowWeightScore, flowPoiId, graphData, busGraph]);
+
+  useEffect(() => {
+    if (!flowPoiId || !state) return;
+    const poi = state.pois.find((item) => item.id === flowPoiId);
+    if (!poi || !poiIsOn(poi)) setFlowPoiId(null);
+  }, [flowPoiId, state?.pois]);
 
   useEffect(() => {
     if (state?.selectedId && !hadSelection.current) {
@@ -406,7 +563,7 @@ export default function App() {
     const origin = selected.station
       ? { lon: selected.station.lon, lat: selected.station.lat, nodeId: selected.station.id }
       : { lon: selected.area.centroid[0], lat: selected.area.centroid[1] };
-    const pois = withPoiWeights(state.pois);
+    const pois = scoredPois;
     let cancelled = false;
     const jobs: Array<Promise<void>> = [];
 
@@ -470,7 +627,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [selected, graph, state, drawSearches]);
+  }, [selected, graph, state, scoredPois, drawSearches]);
 
   const matches = useMemo(() => {
     if (!city || !stationsBundle || query.trim().length < 2) return [];
@@ -533,6 +690,7 @@ export default function App() {
       maxDistanceKm: null,
       maxTravelMin: null,
       modes: { ...DEFAULT_MODES },
+      enabled: true,
     };
     setState((current) =>
       current
@@ -665,12 +823,20 @@ export default function App() {
               flowMode={sidebarTab === "lines" && !state.selectedId}
               flowEdges={flowMap.geojson}
               flowBase={flowMap.baseGeojson}
+              flowStations={flowStations}
+              flowHubs={flowHubs}
               flowBounds={flowBounds}
               flowFitKey={`${flowScope}:${flowPoiId ?? "all"}:${flowWeightScore}:${flowMap.tripCount}:${flowMap.geojson.features.length}`}
               highlightLine={hoverLine ?? highlightLine}
-              onHighlightLine={(id) =>
-                setHighlightLine((current) => (current === id ? null : id))
-              }
+              onHighlightLine={(id) => {
+                setHighlightHub(null);
+                setHighlightLine((current) => (current === id ? null : id));
+              }}
+              onHoverLine={setHoverLine}
+              onSelectHub={(id) => {
+                setHighlightLine(null);
+                setHighlightHub((current) => (current === id ? null : id));
+              }}
               onSelect={(id) => {
                 rememberSidebar();
                 setState((current) => (current ? { ...current, selectedId: id } : current));
@@ -779,7 +945,7 @@ export default function App() {
               rank={rankOf(selected.id)}
               openCount={openRanked.length}
               flatSize={state.flatSize}
-              pois={state.pois}
+              pois={scoredPois}
               weights={weights}
               sources={[...city.sources, ...groceries.sources]}
               stations={stationsBundle.stations}
@@ -907,9 +1073,12 @@ export default function App() {
                 {placing ? "Cancel map click" : "Place pin on map"}
               </button>
             </div>
+            {state.pois.every((poi) => !poiIsOn(poi)) ? (
+              <p className="hint">All places are off. The score uses the other factors. Turn a place on to use commute again.</p>
+            ) : null}
             {state.pois.map((poi, index) => (
               <div
-                className="poi"
+                className={`poi${poiIsOn(poi) ? "" : " off"}`}
                 key={poi.id}
                 draggable
                 onDragStart={() => setDragPoi(index)}
@@ -968,7 +1137,24 @@ export default function App() {
                     </button>
                   </div>
                 </div>
-                <p className="weight-note">{rocPercent(state.pois.length, index)}% of the commute score</p>
+                <div className="poi-switch-row">
+                  <label className="poi-switch">
+                    <input
+                      type="checkbox"
+                      checked={poiIsOn(poi)}
+                      onChange={(event) => setPoi(poi.id, { enabled: event.target.checked })}
+                    />
+                    <span>{poiIsOn(poi) ? "On" : "Off"}</span>
+                  </label>
+                  <p className="weight-note">
+                    {poiIsOn(poi)
+                      ? `${rocPercent(
+                          state.pois.filter(poiIsOn).length,
+                          state.pois.filter(poiIsOn).findIndex((item) => item.id === poi.id),
+                        )}% of the commute score`
+                      : "Off. This place stays in the list and does not affect the score."}
+                  </p>
+                </div>
                 <div className="poi-tools">
                   <ModeToggles
                     modes={poi.modes}
@@ -1215,6 +1401,22 @@ export default function App() {
           <>
           <section className="card">
             <h2>{state.view === "stations" ? "Ranked stations" : "Ranked boroughs"}</h2>
+            <div className="poi-chips place-toggles" role="group" aria-label="Place switches">
+              {state.pois.map((poi) => (
+                <button
+                  key={poi.id}
+                  type="button"
+                  className={poiIsOn(poi) ? "active" : "off"}
+                  aria-pressed={poiIsOn(poi)}
+                  onClick={() => setPoi(poi.id, { enabled: !poiIsOn(poi) })}
+                >
+                  {poi.name}
+                </button>
+              ))}
+            </div>
+            {scoredPois.length === 0 ? (
+              <p className="hint">All places are off. Turn a place on to use commute limits and routes.</p>
+            ) : null}
             <label className="field">
               Sort
               <select
@@ -1286,7 +1488,7 @@ export default function App() {
           {sidebarTab === "lines" && (
           <section className="card">
             <h2>Lines</h2>
-            <p className="hint">Fastest transit paths from each station to the pins.</p>
+            <p className="hint">Fastest transit paths from each station to the pins. Colour shows how much each edge is used.</p>
             <div className="segmented" role="group" aria-label="Station scope">
               <button
                 type="button"
@@ -1319,7 +1521,7 @@ export default function App() {
               >
                 All
               </button>
-              {state.pois.map((poi) => (
+              {state.pois.filter(poiIsOn).map((poi) => (
                 <button
                   key={poi.id}
                   type="button"
@@ -1344,9 +1546,10 @@ export default function App() {
                   className={`flow-row${(hoverLine ?? highlightLine) === line.id ? " active" : ""}`}
                   onMouseEnter={() => setHoverLine(line.id)}
                   onMouseLeave={() => setHoverLine(null)}
-                  onClick={() =>
-                    setHighlightLine((current) => (current === line.id ? null : line.id))
-                  }
+                  onClick={() => {
+                    setHighlightHub(null);
+                    setHighlightLine((current) => (current === line.id ? null : line.id));
+                  }}
                 >
                   <i className="flow-swatch" style={{ background: line.colour }} />
                   <span className="flow-main">
@@ -1359,6 +1562,79 @@ export default function App() {
                 </button>
               ))}
             </div>
+            <h3>Key hubs</h3>
+            {hubsLoading ? <p className="hint">Checking which stations the trips depend on.</p> : null}
+            <div className="flow-list">
+              {keyHubs.slice(0, HUB_LIST_LIMIT).map((hub) => (
+                <button
+                  key={hub.id}
+                  type="button"
+                  className={`flow-hub-row${highlightHub === hub.id ? " active" : ""}${
+                    (hoverLine ?? highlightLine) && !hubOnLine(hub, hoverLine ?? highlightLine ?? "")
+                      ? " dim"
+                      : ""
+                  }`}
+                  onClick={() => {
+                    setHighlightLine(null);
+                    setHighlightHub((current) => (current === hub.id ? null : hub.id));
+                  }}
+                >
+                  <span className="flow-main">
+                    <strong>{hub.name}</strong>
+                    <span>
+                      {hub.lineNames.join(", ") || "No listed lines"}
+                      {" · "}
+                      {Math.round(hub.throughShare * 100)}% of trips
+                      {" · "}
+                      +{hub.extraMinutes < 10 ? hub.extraMinutes.toFixed(1) : Math.round(hub.extraMinutes)} min if closed
+                      {hub.disconnectedShare > 0
+                        ? ` · ${Math.round(hub.disconnectedShare * 100)}% lose a route`
+                        : ""}
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
+            {highlightHub || highlightLine ? (
+              <>
+                <h3>{highlightHub ? "Stations that depend on this hub" : "Stations that use this line"}</h3>
+                {listedLineStations.length ? (
+                  <div className="flow-list">
+                    {listedLineStations.map((station) => (
+                      <button
+                        key={station.id}
+                        type="button"
+                        className="flow-station-row"
+                        onClick={() => {
+                          rememberSidebar();
+                          setState((current) =>
+                            current ? { ...current, selectedId: station.id } : current,
+                          );
+                        }}
+                      >
+                        <span className="flow-main">
+                          <strong>{station.name}</strong>
+                          <span>
+                            Rank {station.rank} · {station.score.toFixed(1)}
+                          </span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="hint">
+                    {highlightHub
+                      ? "No station in this view depends on this hub."
+                      : "No station in this view uses this line."}
+                  </p>
+                )}
+                {flowScope === "all" && selectedLineStations.length > listedLineStations.length ? (
+                  <p className="hint">
+                    Showing {listedLineStations.length} of {selectedLineStations.length} stations.
+                  </p>
+                ) : null}
+              </>
+            ) : null}
             {flowMap.busRoutes.length ? (
               <>
                 <h3>Top bus routes</h3>

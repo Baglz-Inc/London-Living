@@ -42,6 +42,8 @@ interface MapViewProps {
   flowMode: boolean;
   flowEdges: GeoJSON.FeatureCollection;
   flowBase: GeoJSON.FeatureCollection;
+  flowStations: GeoJSON.FeatureCollection;
+  flowHubs: GeoJSON.FeatureCollection;
   flowBounds: [number, number, number, number] | null;
   flowFitKey: string;
   highlightLine: string | null;
@@ -50,6 +52,8 @@ interface MapViewProps {
   onPlace: (lat: number, lon: number) => void;
   onMovePoi: (id: string, lat: number, lon: number) => void;
   onHighlightLine: (id: string | null) => void;
+  onHoverLine: (id: string | null) => void;
+  onSelectHub: (id: string | null) => void;
 }
 
 const BASE_STYLE = {
@@ -71,10 +75,37 @@ const BASE_STYLE = {
       ],
       tileSize: 256,
     },
+    "dark-base": {
+      type: "raster" as const,
+      tiles: [
+        "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+      ],
+      tileSize: 256,
+      attribution: "Esri, HERE, Garmin, © OpenStreetMap contributors",
+    },
+    "dark-labels": {
+      type: "raster" as const,
+      tiles: [
+        "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
+      ],
+      tileSize: 256,
+    },
   },
   layers: [
     { id: "base", type: "raster" as const, source: "base" },
     { id: "labels", type: "raster" as const, source: "labels" },
+    {
+      id: "dark-base",
+      type: "raster" as const,
+      source: "dark-base",
+      layout: { visibility: "none" as const },
+    },
+    {
+      id: "dark-labels",
+      type: "raster" as const,
+      source: "dark-labels",
+      layout: { visibility: "none" as const },
+    },
   ],
 };
 
@@ -117,6 +148,8 @@ export default function MapView({
   flowMode,
   flowEdges,
   flowBase,
+  flowStations,
+  flowHubs,
   flowBounds,
   flowFitKey,
   highlightLine,
@@ -125,6 +158,8 @@ export default function MapView({
   onPlace,
   onMovePoi,
   onHighlightLine,
+  onHoverLine,
+  onSelectHub,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
@@ -137,7 +172,15 @@ export default function MapView({
   const viewRef = useRef(view);
   const stationsRef = useRef(stations);
   const scoresRef = useRef(scores);
-  const callbacks = useRef({ onSelect, onHover, onPlace, onMovePoi, onHighlightLine });
+  const callbacks = useRef({
+    onSelect,
+    onHover,
+    onPlace,
+    onMovePoi,
+    onHighlightLine,
+    onHoverLine,
+    onSelectHub,
+  });
   const flowModeRef = useRef(flowMode);
 
   placingRef.current = placing;
@@ -145,7 +188,15 @@ export default function MapView({
   stationsRef.current = stations;
   scoresRef.current = scores;
   flowModeRef.current = flowMode;
-  callbacks.current = { onSelect, onHover, onPlace, onMovePoi, onHighlightLine };
+  callbacks.current = {
+    onSelect,
+    onHover,
+    onPlace,
+    onMovePoi,
+    onHighlightLine,
+    onHoverLine,
+    onSelectHub,
+  };
 
   const range = useMemo(() => activeScoreRange(scores), [scores]);
   const scoreById = useMemo(() => new Map(scores.map((row) => [row.id, row])), [scores]);
@@ -302,6 +353,12 @@ export default function MapView({
       }
       const groceryHits = map.queryRenderedFeatures(event.point, { layers: ["grocery-dots"] });
       if (groceryHits.length) return;
+      if (flowModeRef.current) {
+        const hubHits = map.queryRenderedFeatures(event.point, {
+          layers: ["flow-hubs", "flow-hub-glow"],
+        });
+        if (hubHits.length) return;
+      }
       const id = pickId(event);
       if (id) callbacks.current.onSelect(id);
     };
@@ -315,6 +372,8 @@ export default function MapView({
       map.addSource("route-changes", { type: "geojson", data: emptyCollection() });
       map.addSource("flow-base", { type: "geojson", data: emptyCollection() });
       map.addSource("flow-edges", { type: "geojson", data: emptyCollection() });
+      map.addSource("flow-stations", { type: "geojson", data: emptyCollection() });
+      map.addSource("flow-hubs", { type: "geojson", data: emptyCollection() });
 
       map.addLayer({
         id: "borough-fill",
@@ -402,10 +461,32 @@ export default function MapView({
         },
       });
       map.addLayer({
+        id: "flow-glow",
+        type: "line",
+        source: "flow-edges",
+        layout: {
+          visibility: "none",
+          "line-cap": "round",
+          "line-join": "round",
+          "line-sort-key": ["get", "usage"],
+        },
+        paint: {
+          "line-color": ["get", "colour"],
+          "line-width": ["*", ["get", "width"], 2.4],
+          "line-opacity": ["*", ["get", "opacity"], 0.45],
+          "line-blur": 4.5,
+        },
+      });
+      map.addLayer({
         id: "flow-edges",
         type: "line",
         source: "flow-edges",
-        layout: { visibility: "none", "line-cap": "round", "line-join": "round" },
+        layout: {
+          visibility: "none",
+          "line-cap": "round",
+          "line-join": "round",
+          "line-sort-key": ["get", "usage"],
+        },
         paint: {
           "line-color": ["get", "colour"],
           "line-width": ["get", "width"],
@@ -490,6 +571,77 @@ export default function MapView({
         },
       });
       map.addLayer({
+        id: "flow-station-glow",
+        type: "circle",
+        source: "flow-stations",
+        layout: { visibility: "none" },
+        paint: {
+          "circle-radius": 16,
+          "circle-color": "#fbbf24",
+          "circle-opacity": 0.28,
+          "circle-blur": 0.7,
+        },
+      });
+      map.addLayer({
+        id: "flow-stations",
+        type: "circle",
+        source: "flow-stations",
+        layout: { visibility: "none" },
+        paint: {
+          "circle-radius": 6,
+          "circle-color": "#fde68a",
+          "circle-stroke-color": "#fff7d6",
+          "circle-stroke-width": 1.6,
+          "circle-opacity": 0.95,
+        },
+      });
+      map.addLayer({
+        id: "flow-hub-glow",
+        type: "circle",
+        source: "flow-hubs",
+        layout: { visibility: "none" },
+        paint: {
+          "circle-radius": ["+", ["get", "radius"], 8],
+          "circle-color": "#f59e0b",
+          "circle-opacity": ["*", ["get", "opacity"], 0.28],
+          "circle-blur": 0.65,
+        },
+      });
+      map.addLayer({
+        id: "flow-hubs",
+        type: "circle",
+        source: "flow-hubs",
+        layout: { visibility: "none" },
+        paint: {
+          "circle-radius": ["get", "radius"],
+          "circle-color": "rgba(0,0,0,0)",
+          "circle-stroke-color": ["case", ["get", "selected"], "#fde68a", "#fbbf24"],
+          "circle-stroke-width": ["case", ["get", "selected"], 3.4, 2.4],
+          "circle-opacity": 0,
+          "circle-stroke-opacity": ["get", "opacity"],
+        },
+      });
+      map.addLayer({
+        id: "flow-hub-labels",
+        type: "symbol",
+        source: "flow-hubs",
+        filter: ["==", ["get", "label"], true],
+        layout: {
+          visibility: "none",
+          "text-field": ["get", "name"],
+          "text-size": 12,
+          "text-font": ["Open Sans Regular"],
+          "text-offset": [0, 1.35],
+          "text-anchor": "top",
+        },
+        paint: {
+          "text-color": "#f8fafc",
+          "text-halo-color": "#0f172a",
+          "text-halo-width": 1.5,
+          "text-opacity": ["get", "opacity"],
+        },
+      });
+      map.addLayer({
         id: "grocery-dots",
         type: "circle",
         source: "groceries",
@@ -511,6 +663,11 @@ export default function MapView({
       for (const layer of interactive) {
         map.on("click", layer, onClick);
         map.on("mousemove", layer, (event) => {
+          if (flowModeRef.current) {
+            callbacks.current.onHover(null);
+            popupRef.current?.remove();
+            return;
+          }
           const id = pickId(event);
           callbacks.current.onHover(id);
           const row = scoresRef.current.find((item) => item.id === id);
@@ -553,10 +710,16 @@ export default function MapView({
       });
       map.on("mousemove", "flow-edges", (event: MapLayerMouseEvent) => {
         if (!flowModeRef.current) return;
+        const stationHits = map.queryRenderedFeatures(event.point, {
+          layers: ["flow-stations", "flow-hubs"],
+        });
+        if (stationHits.length) return;
         const feature = event.features?.[0];
         if (!feature || !popupRef.current) return;
         const props = feature.properties ?? {};
         const share = Number(props.share ?? 0);
+        const group = props.group;
+        if (typeof group === "string") callbacks.current.onHoverLine(group);
         map.getCanvas().style.cursor = "pointer";
         popupRef.current
           .setLngLat(event.lngLat)
@@ -566,13 +729,62 @@ export default function MapView({
           .addTo(map);
       });
       map.on("mouseleave", "flow-edges", () => {
+        callbacks.current.onHoverLine(null);
         map.getCanvas().style.cursor = "";
         popupRef.current?.remove();
       });
       map.on("click", "flow-edges", (event: MapLayerMouseEvent) => {
         if (!flowModeRef.current) return;
+        const stationHits = map.queryRenderedFeatures(event.point, {
+          layers: ["flow-stations", "flow-hubs"],
+        });
+        if (stationHits.length) return;
         const group = event.features?.[0]?.properties?.group;
         if (typeof group === "string") callbacks.current.onHighlightLine(group);
+      });
+      map.on("mousemove", "flow-stations", (event: MapLayerMouseEvent) => {
+        if (!flowModeRef.current) return;
+        const feature = event.features?.[0];
+        if (!feature || !popupRef.current) return;
+        const props = feature.properties ?? {};
+        map.getCanvas().style.cursor = "pointer";
+        popupRef.current
+          .setLngLat(event.lngLat)
+          .setHTML(
+            `<strong>${props.name}</strong><br/>Rank ${props.rank} · ${Number(props.score ?? 0).toFixed(1)}`,
+          )
+          .addTo(map);
+      });
+      map.on("mouseleave", "flow-stations", () => {
+        map.getCanvas().style.cursor = "";
+        popupRef.current?.remove();
+      });
+      map.on("click", "flow-stations", (event: MapLayerMouseEvent) => {
+        if (!flowModeRef.current) return;
+        const id = event.features?.[0]?.properties?.id;
+        if (typeof id === "string") callbacks.current.onSelect(id);
+      });
+      map.on("mousemove", "flow-hubs", (event: MapLayerMouseEvent) => {
+        if (!flowModeRef.current) return;
+        const feature = event.features?.[0];
+        if (!feature || !popupRef.current) return;
+        const props = feature.properties ?? {};
+        map.getCanvas().style.cursor = "pointer";
+        popupRef.current
+          .setLngLat(event.lngLat)
+          .setHTML(
+            `<strong>${props.name}</strong><br/>${Math.round(Number(props.throughShare ?? 0) * 100)}% of trips<br/>+${Number(props.extraMinutes ?? 0).toFixed(1)} min if closed`,
+          )
+          .addTo(map);
+      });
+      map.on("mouseleave", "flow-hubs", () => {
+        map.getCanvas().style.cursor = "";
+        popupRef.current?.remove();
+      });
+      map.on("click", "flow-hubs", (event: MapLayerMouseEvent) => {
+        if (!flowModeRef.current) return;
+        const id = event.features?.[0]?.properties?.id;
+        if (typeof id === "string") callbacks.current.onSelectHub(id);
       });
       map.on("click", (event) => {
         if (!placingRef.current) return;
@@ -615,6 +827,8 @@ export default function MapView({
     setSource(map, "route-changes", routeChanges);
     setSource(map, "flow-base", flowBase);
     setSource(map, "flow-edges", flowEdges);
+    setSource(map, "flow-stations", flowStations);
+    setSource(map, "flow-hubs", flowHubs);
 
     const stationsView = view === "stations";
     const flat = dimension === "2d";
@@ -628,15 +842,31 @@ export default function MapView({
     setVisible(map, "zone-fill", stationsView && flat);
     setVisible(map, "zone-extrusion", stationsView && !flat && !flowMode);
     setVisible(map, "zone-line", stationsView);
-    setVisible(map, "station-dots", stationsView && showStationDots && flat);
+    setVisible(map, "station-dots", stationsView && showStationDots && flat && !flowMode);
+    setVisible(map, "base", !flowMode);
+    setVisible(map, "labels", !flowMode);
+    setVisible(map, "dark-base", flowMode);
+    setVisible(map, "dark-labels", flowMode);
     setVisible(map, "flow-base", flowMode);
+    setVisible(map, "flow-glow", flowMode);
     setVisible(map, "flow-edges", flowMode);
+    const stationIds = flowStations.features
+      .map((feature) => feature.properties?.id)
+      .filter((id): id is string => typeof id === "string");
+    const showFlowStations = flowMode && stationIds.length > 0;
+    setVisible(map, "flow-station-glow", showFlowStations);
+    setVisible(map, "flow-stations", showFlowStations);
+    setVisible(map, "flow-hub-glow", flowMode);
+    setVisible(map, "flow-hubs", flowMode);
+    setVisible(map, "flow-hub-labels", flowMode);
     if (map.getLayer("zone-fill")) {
       map.setPaintProperty(
         "zone-fill",
         "fill-opacity",
         flowMode
-          ? 0.06
+          ? stationIds.length
+            ? ["case", ["in", ["get", "id"], ["literal", stationIds]], 0.42, 0.04]
+            : 0.06
           : [
               "case",
               ["get", "active"],
@@ -650,7 +880,15 @@ export default function MapView({
       );
     }
     if (map.getLayer("zone-line")) {
-      map.setPaintProperty("zone-line", "line-opacity", flowMode ? 0.12 : 1);
+      map.setPaintProperty(
+        "zone-line",
+        "line-opacity",
+        flowMode
+          ? stationIds.length
+            ? ["case", ["in", ["get", "id"], ["literal", stationIds]], 0.85, 0.08]
+            : 0.12
+          : 1,
+      );
     }
     if (map.getLayer("station-dots")) {
       map.setPaintProperty("station-dots", "circle-opacity", flowMode ? 0.18 : ["case", ["get", "excluded"], 0.45, 0.95]);
@@ -675,8 +913,25 @@ export default function MapView({
           : ["get", "width"],
       );
     }
+    if (map.getLayer("flow-glow")) {
+      map.setPaintProperty(
+        "flow-glow",
+        "line-opacity",
+        highlight
+          ? ["case", ["==", ["get", "group"], highlight], ["*", ["get", "opacity"], 0.7], 0.03]
+          : ["*", ["get", "opacity"], 0.45],
+      );
+      map.setPaintProperty(
+        "flow-glow",
+        "line-width",
+        highlight
+          ? ["case", ["==", ["get", "group"], highlight], ["*", ["get", "width"], 3.1], ["*", ["get", "width"], 2.4]]
+          : ["*", ["get", "width"], 2.4],
+      );
+    }
     if (map.getLayer("flow-base")) {
-      map.setPaintProperty("flow-base", "line-opacity", highlight ? 0.18 : 0.55);
+      map.setPaintProperty("flow-base", "line-color", flowMode ? "#5b6b76" : "#c5ced3");
+      map.setPaintProperty("flow-base", "line-opacity", highlight ? 0.16 : 0.42);
     }
     setVisible(map, "grocery-dots", showGroceries);
     setVisible(map, "route-casing", routes.features.length > 0);
@@ -693,6 +948,8 @@ export default function MapView({
     routeChanges,
     flowEdges,
     flowBase,
+    flowStations,
+    flowHubs,
     flowMode,
     highlightLine,
     view,
@@ -821,7 +1078,13 @@ export default function MapView({
     markersRef.current = pois.map((poi) => {
       const element = document.createElement("button");
       element.type = "button";
-      element.className = "poi-marker";
+      element.className = [
+        "poi-marker",
+        flowMode ? "night" : "",
+        poi.enabled === false ? "off" : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
       element.textContent = poi.name.slice(0, 1).toUpperCase();
       element.title = poi.name;
       const marker = new Marker({ element, draggable: true })
@@ -833,23 +1096,26 @@ export default function MapView({
       });
       return marker;
     });
-  }, [pois, ready]);
+  }, [pois, ready, flowMode]);
 
   return (
-    <div className="map-shell">
+    <div className={flowMode ? "map-shell night" : "map-shell"}>
       <div ref={containerRef} className="map" />
       <div className="map-legend" aria-label={flowMode ? "Line flow legend" : "Score legend"}>
         {flowMode ? (
           <>
             <div className="legend-title">Transit flow</div>
+            <div className="heat-bar" />
+            <div className="legend-ticks">
+              <span>Less used</span>
+              <span>Most used</span>
+            </div>
             <div className="legend-keys">
               <span>Thicker lines carry more trips</span>
               <span>
-                <i className="swatch route-bus" /> Bus
-              </span>
-              <span>
                 <i className="swatch poi" /> POI pin
               </span>
+              <span>Gold rings mark key hubs</span>
             </div>
           </>
         ) : (
@@ -919,7 +1185,7 @@ export default function MapView({
           {placing
             ? "Click the map to place the new pin."
             : flowMode
-              ? "Hover a line to see its share of trips."
+              ? "Hover or click a line to see its share and the stations that use it."
               : "Click a zone or station to open its details."}
         </div>
       </div>

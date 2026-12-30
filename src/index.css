@@ -122,6 +122,26 @@ h1 {
   overflow: hidden;
 }
 
+.map-shell.night .map {
+  background: #1b242c;
+}
+
+.map-shell.night .map-legend {
+  background: rgba(16, 24, 32, 0.94);
+  color: #e8eef2;
+  border-color: #3d4c58;
+}
+
+.map-shell.night .legend-ticks,
+.map-shell.night .legend-note,
+.map-shell.night .legend-keys {
+  color: #d5dee4;
+}
+
+.map-shell.night .maplibregl-ctrl-group {
+  background: #f8fafc;
+}
+
 .map-controls {
   position: absolute;
   z-index: 5;
@@ -433,6 +453,32 @@ select {
   margin-top: 10px;
   display: grid;
   gap: 8px;
+}
+
+.poi.off {
+  opacity: 0.55;
+}
+
+.poi-switch-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.poi-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+}
+
+.place-toggles {
+  margin: 8px 0 10px;
+}
+
+.poi-chips button.off {
+  opacity: 0.55;
+  text-decoration: line-through;
 }
 
 .priority-head,
@@ -802,6 +848,17 @@ select {
   cursor: grab;
 }
 
+.poi-marker.night {
+  border-width: 3px;
+  box-shadow: 0 0 0 2px #f8fafc, 0 0 14px rgba(255, 255, 255, 0.55);
+}
+
+.poi-marker.off {
+  opacity: 0.32 !important;
+  filter: grayscale(0.7);
+  background: #8aa0a6;
+}
+
 .detail-tabs,
 .poi-chips {
   display: flex;
@@ -936,6 +993,46 @@ select {
 .flow-row.active {
   border-color: var(--brick);
   background: #f3fafb;
+}
+
+.flow-station-row,
+.flow-hub-row {
+  display: grid;
+  width: 100%;
+  border: 1px solid transparent;
+  background: #fff;
+  padding: 6px 4px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.flow-hub-row.active {
+  border-color: #d97706;
+  background: #fff7ed;
+}
+
+.flow-hub-row.dim {
+  opacity: 0.45;
+}
+
+.flow-station-row:hover,
+.flow-station-row:focus-visible,
+.flow-hub-row:hover,
+.flow-hub-row:focus-visible {
+  border-color: var(--brick);
+  background: #f3fafb;
+}
+
+.flow-station-row span,
+.flow-hub-row span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.heat-bar {
+  height: 12px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #3b82f6, #7c3aed, #f97316, #ef4444);
 }
 
 .flow-swatch {

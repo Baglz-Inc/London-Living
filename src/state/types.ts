@@ -21,6 +21,7 @@ export interface Poi {
   maxDistanceKm: number | null;
   maxTravelMin: number | null;
   modes: PoiModes;
+  enabled: boolean;
 }
 
 export interface Weights {

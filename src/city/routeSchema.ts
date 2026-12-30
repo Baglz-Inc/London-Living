@@ -5,6 +5,13 @@ export interface LineShapes {
   lines: Record<string, number[][][]>;
 }
 
+export interface EdgeShapes {
+  schemaVersion: 1;
+  builtAt: string;
+  source: string;
+  edges: Record<string, number[][]>;
+}
+
 export interface BusGraph {
   schemaVersion: 1;
   builtAt: string;

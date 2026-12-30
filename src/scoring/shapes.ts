@@ -111,6 +111,26 @@ export function sliceLine(
   return sliceAlongStations(shapes, [from, to], maxSnapKm);
 }
 
+export function edgeGeometry(
+  edges: Record<string, number[][]> | undefined,
+  line: string,
+  fromId: string,
+  toId: string,
+): Coord[] | null {
+  if (!edges) return null;
+  const direct = edges[`${line}|${fromId}|${toId}`];
+  if (direct && direct.length >= 2) return direct as Coord[];
+  const reverse = edges[`${line}|${toId}|${fromId}`];
+  if (reverse && reverse.length >= 2) return [...(reverse as Coord[])].reverse();
+  return null;
+}
+
+export function appendCoords(target: Coord[], piece: Coord[]): void {
+  if (!piece.length) return;
+  const start = target.length && piece.length && target[target.length - 1][0] === piece[0][0] && target[target.length - 1][1] === piece[0][1] ? 1 : 0;
+  for (let i = start; i < piece.length; i += 1) target.push(piece[i]);
+}
+
 export function straight(from: { lon: number; lat: number }, to: { lon: number; lat: number }): Coord[] {
   return [
     [from.lon, from.lat],

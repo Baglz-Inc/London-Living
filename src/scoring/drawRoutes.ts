@@ -1,7 +1,7 @@
-import type { LineShapes } from "../city/routeSchema";
+import type { EdgeShapes } from "../city/routeSchema";
 import type { Poi, TravelMode } from "../state/types";
 import { lineColour } from "./lineColours";
-import { sliceAlongStations, straight, type Coord } from "./shapes";
+import { appendCoords, edgeGeometry, straight, type Coord } from "./shapes";
 import type { StreetRoute } from "./streetRoute";
 import { transitLegs, type GraphIndex, type Journey, type SearchResult } from "./travel";
 import { visibleModes } from "./visibleModes";
@@ -45,7 +45,7 @@ export function buildDrawnRoutes(args: {
   journeys: Map<string, Journey>;
   graph: GraphIndex;
   searches: SearchResult[];
-  shapes: LineShapes | null;
+  edgeShapes: EdgeShapes | null;
   street: Map<string, StreetRoute>;
   streetRecord: Record<string, StreetRoute>;
   focusPoiId: string | null;
@@ -122,37 +122,30 @@ export function buildDrawnRoutes(args: {
             continue;
           }
 
-          const stations = [from];
           let end = cursor;
+          const coords: Coord[] = [];
           while (
             end < path.legs.length &&
             path.legs[end].kind === "ride" &&
             path.legs[end].pattern === leg.pattern
           ) {
             const ride = path.legs[end];
-            for (const viaId of ride.via) {
-              const via = args.graph.nodes.get(viaId);
-              if (via) stations.push(via);
-            }
-            const next = args.graph.nodes.get(ride.toId);
-            if (next) stations.push(next);
+            const fromNode = args.graph.nodes.get(ride.fromId);
+            const toNode = args.graph.nodes.get(ride.toId);
+            const piece =
+              edgeGeometry(args.edgeShapes?.edges, ride.line ?? "", ride.fromId, ride.toId) ??
+              (fromNode && toNode ? straight(fromNode, toNode) : []);
+            appendCoords(coords, piece);
             end += 1;
           }
-          const sliced = sliceAlongStations(
-            args.shapes?.lines[leg.line ?? ""] as Coord[][] | undefined,
-            stations,
-          );
-          const coords =
-            sliced ??
-            stations.map((station) => [station.lon, station.lat] as Coord);
           const bus = Boolean(leg.line?.startsWith("bus-"));
           const label = args.graph.lineName.get(leg.line ?? "") ?? leg.line ?? "Ride";
           features.push(
             lineFeature(coords, {
               poiId: poi.id,
-              kind: bus ? "bus" : sliced ? "ride" : "approx",
-              color: sliced ? lineColour(leg.line) : lineColour("approx"),
-              dashed: !sliced,
+              kind: bus ? "bus" : "ride",
+              color: lineColour(leg.line),
+              dashed: false,
               label,
               offset,
             }),

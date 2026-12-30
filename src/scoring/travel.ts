@@ -173,8 +173,10 @@ function nearestStations(
   stations: StationRecord[],
   limit: number,
   maxKm: number,
+  blockedStation?: string | null,
 ): Array<{ station: StationRecord; km: number }> {
   const ranked = stations
+    .filter((station) => station.id !== blockedStation)
     .map((station) => ({
       station,
       km: haversineKm(lon, lat, station.lon, station.lat),
@@ -199,8 +201,13 @@ function nearestBusStops(
     .slice(0, limit);
 }
 
-function dijkstraFromPoint(lon: number, lat: number, index: GraphIndex): SearchResult {
-  const startWalks = nearestStations(lon, lat, index.stationList, 4, 1.4);
+function dijkstraFromPoint(
+  lon: number,
+  lat: number,
+  index: GraphIndex,
+  blockedStation?: string | null,
+): SearchResult {
+  const startWalks = nearestStations(lon, lat, index.stationList, 4, 1.4, blockedStation);
   const startBuses = nearestBusStops(lon, lat, index.busStops, 6, 0.7);
   const stateCost = new Map<string, number>();
   const prev = new Map<string, { station: string; line: string; via: string }>();
@@ -267,7 +274,9 @@ function dijkstraFromPoint(lon: number, lat: number, index: GraphIndex): SearchR
     const split = current.key.indexOf("|");
     const stationId = current.key.slice(0, split);
     const pattern = current.key.slice(split + 1);
+    if (blockedStation && stationId === blockedStation) continue;
     for (const edge of index.ride.get(stationId) ?? []) {
+      if (blockedStation && edge.to === blockedStation) continue;
       let extra = edge.minutes;
       if (!pattern) extra += edge.wait;
       else if (pattern !== edge.pattern) extra += index.assumptions.interchangeMinutes + edge.wait;
@@ -280,6 +289,7 @@ function dijkstraFromPoint(lon: number, lat: number, index: GraphIndex): SearchR
       }
     }
     for (const edge of index.walk.get(stationId) ?? []) {
+      if (blockedStation && edge.to === blockedStation) continue;
       const nextKey = `${edge.to}|`;
       const nextCost = current.cost + edge.minutes;
       if (nextCost + 1e-9 < (stateCost.get(nextKey) ?? Infinity)) {
@@ -372,8 +382,12 @@ export function transitLegs(
   return { legs, boardId, alightId };
 }
 
-export function searchFromPoi(poi: Poi, index: GraphIndex): SearchResult {
-  return dijkstraFromPoint(poi.lon, poi.lat, index);
+export function searchFromPoi(
+  poi: Poi,
+  index: GraphIndex,
+  blockedStation?: string | null,
+): SearchResult {
+  return dijkstraFromPoint(poi.lon, poi.lat, index, blockedStation);
 }
 
 export function journeyFromPoint(

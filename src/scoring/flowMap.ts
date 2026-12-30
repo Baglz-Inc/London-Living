@@ -1,8 +1,8 @@
-import type { LineShapes } from "../city/routeSchema";
+import type { EdgeShapes, LineShapes } from "../city/routeSchema";
 import type { Poi } from "../state/types";
 import type { AreaScore } from "./score";
 import { lineColour } from "./lineColours";
-import { sliceAlongStations, sliceLine, straight, type Coord } from "./shapes";
+import { edgeGeometry, sliceAlongStations, sliceLine, straight, type Coord } from "./shapes";
 import type { GraphIndex, SearchResult } from "./travel";
 
 export interface FlowEdge {
@@ -38,6 +38,16 @@ export interface FlowInterchange {
   share: number;
 }
 
+export interface FlowStation {
+  id: string;
+  name: string;
+  rank: number;
+  score: number;
+  weight: number;
+  lon: number;
+  lat: number;
+}
+
 export interface FlowMapResult {
   edges: FlowEdge[];
   lines: FlowLine[];
@@ -46,6 +56,7 @@ export interface FlowMapResult {
   interchanges: FlowInterchange[];
   totalWeight: number;
   tripCount: number;
+  lineStations: Record<string, FlowStation[]>;
   geojson: GeoJSON.FeatureCollection;
   baseGeojson: GeoJSON.FeatureCollection;
 }
@@ -248,11 +259,12 @@ function mergeFlowStrokes(features: GeoJSON.Feature[], maxUsage: number): GeoJSO
         line,
         group: String(props.group),
         name: String(props.name),
-        colour: String(props.colour),
+        colour: heatColour(usage / Math.max(maxUsage, 1e-6)),
         usage,
         share,
-        width: 1.2 + strength * 7,
-        opacity: 0.28 + strength * 0.7,
+        heat: usage / Math.max(maxUsage, 1e-6),
+        width: 1.4 + strength * 8,
+        opacity: 0.35 + strength * 0.6,
       },
       geometry: { type: "LineString", coordinates: coords },
     });
@@ -344,15 +356,21 @@ const sliceCache = new Map<string, Coord[]>();
 
 function sliceEdge(
   shapes: LineShapes | null,
+  edgeShapes: EdgeShapes | null,
   graph: GraphIndex,
   edge: FlowEdge,
 ): Coord[] {
-  const cacheKey = `${edge.line}|${edge.fromId}|${edge.toId}`;
+  const cacheKey = `${edgeShapes ? "e" : "f"}|${edge.line}|${edge.fromId}|${edge.toId}`;
   const cached = sliceCache.get(cacheKey);
   if (cached) return cached;
   const from = graph.nodes.get(edge.fromId);
   const to = graph.nodes.get(edge.toId);
   if (!from || !to) return [];
+  const stored = edgeGeometry(edgeShapes?.edges, edge.line, edge.fromId, edge.toId);
+  if (stored) {
+    sliceCache.set(cacheKey, stored);
+    return stored;
+  }
   const via = (graph.edgeVia.get(`${edge.fromId}|${edge.toId}|${edge.line}`) ?? [])
     .map((id) => graph.nodes.get(id))
     .filter((node): node is NonNullable<typeof node> => Boolean(node));
@@ -364,12 +382,37 @@ function sliceEdge(
   return coordinates;
 }
 
+function heatColour(t: number): string {
+  const stops: Array<[number, [number, number, number]]> = [
+    [0, [59, 130, 246]],
+    [0.35, [124, 58, 237]],
+    [0.68, [249, 115, 22]],
+    [1, [239, 68, 68]],
+  ];
+  const clamped = Math.max(0, Math.min(1, t));
+  let left = stops[0];
+  let right = stops[stops.length - 1];
+  for (let i = 1; i < stops.length; i += 1) {
+    if (clamped <= stops[i][0]) {
+      left = stops[i - 1];
+      right = stops[i];
+      break;
+    }
+  }
+  const span = right[0] - left[0] || 1;
+  const mix = (clamped - left[0]) / span;
+  const channel = (index: number) =>
+    Math.round(left[1][index] + (right[1][index] - left[1][index]) * mix);
+  return `rgb(${channel(0)}, ${channel(1)}, ${channel(2)})`;
+}
+
 export function buildFlowMap(args: {
   pois: Poi[];
   searches: SearchResult[];
   stations: AreaScore[];
   graph: GraphIndex;
   shapes: LineShapes | null;
+  edgeShapes: EdgeShapes | null;
   scope: "candidates" | "all";
   weightByScore: boolean;
   poiId: string | null;
@@ -385,6 +428,7 @@ export function buildFlowMap(args: {
   const lineTrips = new Map<string, number>();
   const busRouteTrips = new Map<string, number>();
   const interchangeUsage = new Map<string, number>();
+  const lineStations = new Map<string, Map<string, number>>();
   let totalWeight = 0;
   let tripCount = 0;
 
@@ -416,6 +460,9 @@ export function buildFlowMap(args: {
       }
       for (const line of usedLines) {
         lineTrips.set(line, (lineTrips.get(line) ?? 0) + weight);
+        const bucket = lineStations.get(line) ?? new Map<string, number>();
+        bucket.set(station.id, (bucket.get(station.id) ?? 0) + weight);
+        lineStations.set(line, bucket);
       }
       for (const line of usedBus) {
         busRouteTrips.set(line, (busRouteTrips.get(line) ?? 0) + weight);
@@ -473,7 +520,7 @@ export function buildFlowMap(args: {
   const maxUsage = edges[0]?.usage ?? 1;
   const rawFeatures: GeoJSON.Feature[] = [];
   for (const edge of edges) {
-    const coordinates = sliceEdge(args.shapes, args.graph, edge);
+    const coordinates = sliceEdge(args.shapes, args.edgeShapes, args.graph, edge);
     if (coordinates.length < 2) continue;
     const strength = Math.sqrt(edge.usage / maxUsage);
     rawFeatures.push({
@@ -484,16 +531,41 @@ export function buildFlowMap(args: {
         line: edge.line,
         group: lineGroup(edge.line),
         name: displayLineName(edge.line, args.graph),
-        colour: lineColour(edge.line),
+        colour: heatColour(edge.usage / maxUsage),
         usage: edge.usage,
         share: edge.share,
-        width: 1.2 + strength * 7,
-        opacity: 0.28 + strength * 0.7,
+        heat: edge.usage / maxUsage,
+        width: 1.4 + strength * 8,
+        opacity: 0.35 + strength * 0.6,
       },
       geometry: { type: "LineString", coordinates },
     });
   }
-  const features = mergeFlowStrokes(rawFeatures, maxUsage);
+  const features = mergeFlowStrokes(rawFeatures, maxUsage).sort(
+    (left, right) => Number(left.properties?.usage ?? 0) - Number(right.properties?.usage ?? 0),
+  );
+
+  const ranked = [...stations].sort((a, b) => b.score - a.score);
+  const rankById = new Map(ranked.map((row, index) => [row.id, index + 1]));
+  const stationById = new Map(stations.map((row) => [row.id, row]));
+  const lineStationLists: Record<string, FlowStation[]> = {};
+  for (const [line, bucket] of lineStations) {
+    lineStationLists[line] = [...bucket.entries()]
+      .map(([id, weight]) => {
+        const row = stationById.get(id);
+        const node = args.graph.nodes.get(id);
+        return {
+          id,
+          name: row?.name ?? node?.name ?? id,
+          rank: rankById.get(id) ?? 0,
+          score: row?.score ?? 0,
+          weight,
+          lon: node?.lon ?? row?.station?.lon ?? 0,
+          lat: node?.lat ?? row?.station?.lat ?? 0,
+        };
+      })
+      .sort((a, b) => a.rank - b.rank || b.score - a.score);
+  }
 
   const baseFeatures: GeoJSON.Feature[] = [];
   for (const [line, shapes] of Object.entries(args.shapes?.lines ?? {})) {
@@ -516,6 +588,7 @@ export function buildFlowMap(args: {
     interchanges,
     totalWeight,
     tripCount,
+    lineStations: lineStationLists,
     geojson: { type: "FeatureCollection", features },
     baseGeojson: { type: "FeatureCollection", features: baseFeatures },
   };
@@ -534,6 +607,7 @@ export function emptyFlowMap(): FlowMapResult {
     interchanges: [],
     totalWeight: 0,
     tripCount: 0,
+    lineStations: {},
     geojson: { type: "FeatureCollection", features: [] },
     baseGeojson: { type: "FeatureCollection", features: [] },
   };
