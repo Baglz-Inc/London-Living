@@ -1,5 +1,5 @@
-import type { CityBundle, FactorId } from "../city/schema";
-import { PRESETS } from "./presets";
+import type { CityBundle, FactorId, StationRecord } from "../city/schema";
+import { DEFAULT_PRESET_ID, PRESETS, resolvePresetPois } from "./presets";
 import type { AppState, Poi, PoiModes } from "./types";
 import { DEFAULT_MODES, FACTOR_ORDER } from "./types";
 import { rocWeights } from "../scoring/priority";
@@ -27,36 +27,28 @@ function normaliseOrder(raw: string[] | null, fallback: FactorId[]): FactorId[] 
   return order;
 }
 
-export function starterState(city: CityBundle): AppState {
-  const starter = city.defaults.starterPoi;
+export function starterState(
+  _city: CityBundle,
+  stations: Array<Pick<StationRecord, "name" | "lat" | "lon">> = [],
+): AppState {
+  const preset = PRESETS.find((item) => item.id === DEFAULT_PRESET_ID) ?? PRESETS[0];
   return {
-    flatSize: "twoBed",
+    flatSize: preset.flatSize ?? "twoBed",
     maxRent: null,
-    maxPerBed: null,
-    factorOrder: [...PRESETS[1].factorOrder],
-    factorOff: [],
-    pois: [
-      {
-        id: "work",
-        name: starter.name,
-        lat: starter.lat,
-        lon: starter.lon,
-        weight: 1,
-        maxDistanceKm: starter.maxDistanceKm,
-        maxTravelMin: null,
-        modes: { ...DEFAULT_MODES },
-      },
-    ],
+    maxPerBed: preset.maxPerBed ?? null,
+    factorOrder: [...preset.factorOrder],
+    factorOff: [...(preset.factorOff ?? [])],
+    pois: resolvePresetPois(preset, stations),
     selectedId: null,
     compareIds: [],
-    presetId: "balanced",
+    presetId: preset.id,
     view: "stations",
     constraintMode: "minutes",
     showBoundaries: true,
     showStationDots: true,
     showGroceries: false,
-    largeWalkMin: null,
-    lateWalkMin: null,
+    largeWalkMin: preset.largeWalkMin ?? null,
+    lateWalkMin: preset.lateWalkMin ?? null,
     sortMode: "score",
     dimension: "2d",
   };
@@ -125,8 +117,11 @@ export function withPoiWeights(pois: Poi[]): Poi[] {
   return pois.map((poi, index) => ({ ...poi, weight: weights[index] ?? 0 }));
 }
 
-export function readState(city: CityBundle): AppState {
-  const fallback = starterState(city);
+export function readState(
+  city: CityBundle,
+  stations: Array<Pick<StationRecord, "name" | "lat" | "lon">> = [],
+): AppState {
+  const fallback = starterState(city, stations);
   const params = new URLSearchParams(window.location.search);
   if (![...params.keys()].length) return fallback;
 
@@ -138,7 +133,6 @@ export function readState(city: CityBundle): AppState {
   );
 
   const flat = params.get("flat");
-  const maxRentRaw = params.get("rent");
   const maxPerBedRaw = params.get("bed");
   const selected = params.get("area");
   const compare = (params.get("cmp") || "")
@@ -165,8 +159,7 @@ export function readState(city: CityBundle): AppState {
       flat === "fourBed"
         ? flat
         : fallback.flatSize,
-    maxRent:
-      maxRentRaw && Number.isFinite(Number(maxRentRaw)) ? Number(maxRentRaw) : null,
+    maxRent: null,
     maxPerBed:
       maxPerBedRaw && Number.isFinite(Number(maxPerBedRaw))
         ? Number(maxPerBedRaw)
@@ -193,7 +186,6 @@ export function readState(city: CityBundle): AppState {
 export function writeState(state: AppState): void {
   const params = new URLSearchParams();
   params.set("flat", state.flatSize);
-  if (state.maxRent != null) params.set("rent", String(state.maxRent));
   if (state.maxPerBed != null) params.set("bed", String(state.maxPerBed));
   params.set("factors", state.factorOrder.join(","));
   if (state.factorOff.length) params.set("off", state.factorOff.join(","));

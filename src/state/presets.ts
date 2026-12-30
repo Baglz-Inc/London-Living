@@ -1,5 +1,6 @@
-import type { FactorId } from "../city/schema";
+import type { FactorId, HomeSize, StationRecord } from "../city/schema";
 import type { Poi } from "./types";
+import { rocWeights } from "../scoring/priority";
 import { DEFAULT_MODES, FACTOR_ORDER } from "./types";
 
 export interface Preset {
@@ -8,25 +9,34 @@ export interface Preset {
   summary: string;
   factorOrder: FactorId[];
   factorOff?: FactorId[];
-  flatSize?: "room" | "oneBed" | "twoBed" | "threeBed" | "fourBed";
+  flatSize?: HomeSize;
+  maxRent?: number | null;
+  maxPerBed?: number | null;
+  largeWalkMin?: number | null;
+  lateWalkMin?: number | null;
   pois?: Array<Omit<Poi, "id">>;
 }
 
 export const PRESETS: Preset[] = [
   {
     id: "ally-pally",
-    name: "London Bridge + Ally Pally",
-    summary: "Work at London Bridge, hockey at Alexandra Palace, Paddington, and climbing at Westway.",
+    name: "Liam's setup",
+    summary: "Work, hockey, Paddington, and climbing, with rent per bed first.",
     factorOrder: [
-      "proximity",
       "affordability",
-      "grocery",
+      "proximity",
       "safety",
+      "grocery",
+      "green",
       "transit",
       "wellbeing",
-      "green",
     ],
+    factorOff: [],
     flatSize: "twoBed",
+    maxRent: null,
+    maxPerBed: 1500,
+    largeWalkMin: null,
+    lateWalkMin: null,
     pois: [
       {
         name: "Work",
@@ -34,7 +44,7 @@ export const PRESETS: Preset[] = [
         lon: -0.088873,
         weight: 1,
         maxDistanceKm: null,
-        maxTravelMin: 15,
+        maxTravelMin: 25,
         modes: { ...DEFAULT_MODES },
       },
       {
@@ -56,7 +66,6 @@ export const PRESETS: Preset[] = [
         modes: { ...DEFAULT_MODES },
       },
       {
-        // Westway Climbing Centre, 1 Crowthorne Road, W10 6RP
         name: "Climbing",
         lat: 51.515408,
         lon: -0.220747,
@@ -72,6 +81,11 @@ export const PRESETS: Preset[] = [
     name: "Balanced",
     summary: "Keep commute, rent, and the other factors in a steady order.",
     factorOrder: [...FACTOR_ORDER],
+    factorOff: [],
+    maxRent: null,
+    maxPerBed: null,
+    largeWalkMin: null,
+    lateWalkMin: null,
   },
   {
     id: "budget",
@@ -86,7 +100,12 @@ export const PRESETS: Preset[] = [
       "wellbeing",
       "green",
     ],
+    factorOff: [],
     flatSize: "oneBed",
+    maxRent: null,
+    maxPerBed: null,
+    largeWalkMin: null,
+    lateWalkMin: null,
   },
   {
     id: "safety",
@@ -101,5 +120,39 @@ export const PRESETS: Preset[] = [
       "grocery",
       "transit",
     ],
+    factorOff: [],
+    maxRent: null,
+    maxPerBed: null,
+    largeWalkMin: null,
+    lateWalkMin: null,
   },
 ];
+
+export const DEFAULT_PRESET_ID = "ally-pally";
+
+export function resolvePresetPois(
+  preset: Preset,
+  stations: Array<Pick<StationRecord, "name" | "lat" | "lon">> = [],
+): Poi[] {
+  if (!preset.pois) return [];
+  const stationByName = (name: string) => stations.find((station) => station.name === name);
+  const weights = rocWeights(preset.pois.length);
+  return preset.pois.map((poi, index) => {
+    const station =
+      poi.name === "Work"
+        ? stationByName("London Bridge")
+        : poi.name === "Hockey"
+          ? stationByName("Alexandra Palace")
+          : poi.name === "Paddington"
+            ? stationByName("Paddington")
+            : undefined;
+    return {
+      ...poi,
+      id: `${preset.id}-${index}`,
+      lat: station?.lat ?? poi.lat,
+      lon: station?.lon ?? poi.lon,
+      weight: weights[index] ?? 0,
+      modes: { ...poi.modes },
+    };
+  });
+}

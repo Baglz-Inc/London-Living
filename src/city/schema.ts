@@ -199,6 +199,10 @@ export interface TransitGraph {
     minutes: number;
     km: number;
     source: string;
+    pattern?: string;
+    waitMinutes?: number;
+    via?: string[];
+    directed?: boolean;
   }>;
   walks: Array<{ from: string; to: string; minutes: number; km: number }>;
 }

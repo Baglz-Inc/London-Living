@@ -29,7 +29,9 @@ npm run preview
 - The station view draws a Voronoi zone around each station. The zone stops at 1.35 km and at the Greater London boundary.
 - You can switch the map between 2D and 3D. In 3D, the zone height follows the score. The 3D view hides the station dots.
 - Click a zone, a station, a borough, or a ranking row to open the details in the right sidebar. The map draws the routes from that place to the pins.
-- When a place is selected, the map hides the other zones and the other station dots. The selected zone fill becomes lighter so the routes stay readable. Back or Esc returns to the previous sidebar view and keeps the sidebar scroll position.
+- When a place is selected, the map hides the other zones and the other station dots. The selected zone fill becomes lighter so the routes stay readable. Back or Esc returns to the previous sidebar tab and keeps that tab scroll position.
+- Before you select a place, the right sidebar has seven tabs: Candidates, Places, Priorities, Rent, Lines, Presets, and About/Data. Candidates opens first and shows the open-place count. Each tab scrolls on its own. The map stays visible.
+- The Lines tab shows the transit axes for the current pins. For each station, the app takes the fastest transit path to each pin and adds the pin priority weight to every station-to-station edge and every line on that path. The path uses transit even when cycling is faster, if transit is on for that pin. Candidates uses only the stations that pass the filters. All London uses every station. Weight by score multiplies each trip by the station score. The place chips limit the map to one pin. The ranked list shows the share of trips that use each line. Bus trips group under Bus, and the tab lists the top bus routes. The tab also lists the busiest corridors and the most common interchange stations. Hover or click a line to highlight it on the map. Hover an edge to see the line and its share of trips. While the Lines tab is open, the map draws the used network on the track geometry and fades the score zones. The unused network is a faint grey line. The map fits the used edges.
 - Focus results zooms to the qualifying stations and the pins. All London zooms out to Greater London.
 - The map zooms to the results when you apply a preset, move a pin, or change a travel or budget limit.
 - You can show or hide the borough lines and the station dots.
@@ -43,14 +45,23 @@ npm run preview
 - The app uses the fastest allowed mode for the time limit and for the proximity score.
 - The default household is a 2-bed shared by 2. You can also choose a room in a flatshare, a whole 1-bed flat, a 3-bed shared by 3, or a 4+ bed shared by 4 or more.
 - The app shows rent per bed per month. It also shows the total monthly rent.
-- You can set a maximum rent per bed and a maximum monthly rent.
+- You can set a maximum rent per bed per month. The app has no monthly rent cap.
+- A rent cap keeps a place when the lower of the typical rent and the lower quartile is within the cap. The lower quartile is the cheaper quarter of the listings. If no quartile exists, the cap uses the typical rent.
+- A numeric limit stays as a draft while you type. Press Enter to apply it. The app also applies the draft when the field loses focus. Esc restores the last applied value. An empty field and Enter clear the limit.
+- A change to a rent cap or a grocery walk limit does not rerun the transit search.
 - You can sort the list by score or by rent per bed.
-- The preset **London Bridge + Ally Pally** sets these pins:
-  - Work at London Bridge, maximum 15 minutes, all three modes on.
+- A fresh load with no address settings uses **Liam's setup**.
+- The preset **Liam's setup** sets these pins, in this priority order:
+  - Work at London Bridge, maximum 25 minutes, all three modes on.
   - Hockey at Alexandra Palace, maximum 45 minutes, public transport and walking on, cycling off.
   - Paddington, maximum 30 minutes, all three modes on.
-  - Household: 2-bed shared by 2.
-- A fresh load with no address settings uses the 2-bed shared household.
+  - Climbing at Westway Climbing Centre, 1 Crowthorne Road, W10 6RP, latitude 51.515408, longitude -0.220747, maximum 60 minutes, all three modes on. The Climbing pin keeps these coordinates. The app does not snap it to a station.
+- Liam's setup uses this factor order: rent per bed, commute, safety, groceries, green cover, public transport, wellbeing. No factor is off.
+- Liam's setup uses the 2-bed shared household and a maximum rent of £1,500 per bed. The grocery walk limits stay empty.
+- The Rent tab uses short labels: Home size, Max per bed, Big supermarket, and Open late. An info mark shows the longer rule.
+- A click on Liam's setup sets the same values as a fresh load.
+- A shared address can override the default values. The app ignores an old `rent` address setting.
+- A preset sets its rent caps and grocery limits, or clears them when the preset leaves them empty.
 - The address bar stores the current settings.
 
 ## Score method
@@ -58,7 +69,7 @@ npm run preview
 The app computes one score from 0 to 100.
 
 1. Proximity. For each pin, the app computes walking time, cycling time, and transit time when that mode is on. It keeps the fastest allowed time. It converts that time with `1 / (1 + minutes / 20)`. It then takes a weighted mean across pins.
-2. Affordability. The app uses rent per bed per month. Lower rent gives a higher score after min-max normalisation.
+2. Affordability. The app uses rent per bed per month. Lower rent gives a higher score after min-max normalisation. The score uses the typical rent. A rent cap uses the lower of the typical rent and the lower quartile.
 3. Wellbeing. The app uses the ONS borough wellbeing scores. A station uses the wellbeing scores of its borough.
 4. Safety. A station uses the ward crime rate when the ward offence count and the ward population are both available. If either value is missing, the station uses the borough rate. The detail panel shows the grain.
 5. Green cover. The app uses the borough green-cover percentage.
@@ -84,7 +95,11 @@ Transit time uses Dijkstra search on `public/data/london/transit-graph.json` and
 - A line change adds 4 minutes.
 - The journey ends with a walk from the arrival stop to the pin.
 - Tube edges use TfL FOI inter-station running times from 2011 when both station names match.
-- Other rail edges use straight-line distance and a documented mode speed. Those times are estimates. They are not a timetable and not a live journey plan.
+- National Rail edges use weekday calling patterns from the Planar Network GTFS feed. The feed lists the stations where a train calls. A train that passes a station does not create a stop there.
+- Each National Rail calling pattern stays separate. A change to another pattern of the same operator adds the interchange time and a wait.
+- The National Rail wait is half the median weekday headway for trains that make that hop. The wait stays between 1.5 and 25 minutes.
+- National Rail running times are the median times from that feed for Wednesday 6 January 2027.
+- An express hop that skips a station still draws along the track. The path includes the stations that the train passes.
 - Bus edges use TfL route sequences. The ride time uses the stop-to-stop distance at 14 km/h.
 - A rail station links to bus stops within 320 m.
 
@@ -96,7 +111,7 @@ The Routes tab and the map show a mode only when its displayed time is within th
 
 ## Detail panel
 
-The details open in the right sidebar when you click a zone, a station, a borough, or a ranking row. The sidebar replaces the ranking list. The details have four tabs. Routes is the first tab. Back or Esc restores the ranking list.
+The details open in the right sidebar when you click a zone, a station, a borough, or a ranking row. The sidebar replaces the main tabs. The details have four tabs. Routes is the first tab. Back or Esc restores the previous main tab.
 
 - Routes shows the journeys and the pin chips.
 - Groceries lists stores within 800 m.
@@ -173,6 +188,7 @@ The files in `public/data/london/` come from `scripts/fetch-london-data.py` and 
 | Green cover | GLA Green Cover | 2024 |
 | Borough PTAL | TfL | 2015 |
 | Station coordinates and line links | TfL route sequences | Download date of the data build |
+| National Rail calling patterns and running times | Planar Network GB rail GTFS, from the Network Rail timetable | Feed of 30 December 2026, weekday 6 January 2027 |
 | Bus stops and route sequences | TfL Unified API | Download date of the data build |
 | Rail and bus track geometry | OpenStreetMap route relations via Overpass | 30 December 2026 |
 | Tube running times | TfL FOI inter-station database | 2011 |

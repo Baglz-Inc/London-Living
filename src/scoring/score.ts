@@ -9,7 +9,7 @@ import type { ConstraintMode, Poi, Weights } from "../state/types";
 import { HOME_BEDS } from "../state/types";
 import { haversineKm, minDistanceToGeometryKm } from "./geo";
 import type { GrocerySummary } from "./grocery";
-import type { GraphIndex, Journey } from "./travel";
+import type { GraphIndex, Journey, SearchResult } from "./travel";
 import { journeyFromPoint, searchFromPoi } from "./travel";
 
 export interface FactorScore {
@@ -117,8 +117,8 @@ function compoundScore(factors: FactorScore[]): number {
   return Math.round(compound * 1000) / 10;
 }
 
-// Value hunting: an area passes the rent cap when its lower quartile is within
-// budget. The typical estimate is the fallback when no quartile exists, and
+// An area passes the rent cap when its lower quartile is within budget.
+// The typical estimate is the fallback when no quartile exists, and
 // also lets an area pass when it is already under the cap.
 function budgetRent(typical: number | null, lowerQuartile: number | null | undefined): number | null {
   if (lowerQuartile == null) return typical;
@@ -255,11 +255,12 @@ export function scoreAreas(
   sortMode: "score" | "rentPerBed",
   groceryById: Map<string, GrocerySummary>,
   groceryLimits: GroceryLimits,
+  searches?: SearchResult[],
 ): AreaScore[] {
   const geometryById = new Map(
     geometry.features.map((feature) => [feature.properties.id, feature.geometry]),
   );
-  const searches = pois.map((poi) => searchFromPoi(poi, graph));
+  const resolvedSearches = searches ?? pois.map((poi) => searchFromPoi(poi, graph));
   const beds = HOME_BEDS[flatSize];
   const rents = areas
     .map((area) => area.rent[flatSize]?.median)
@@ -283,7 +284,7 @@ export function scoreAreas(
         { lon: area.centroid[0], lat: area.centroid[1], accessMinutes: 0 },
         poi,
         graph,
-        searches[index],
+        resolvedSearches[index],
       ),
       edgeKm: shape
         ? minDistanceToGeometryKm(poi.lon, poi.lat, shape)
@@ -384,9 +385,10 @@ export function scoreStations(
   sortMode: "score" | "rentPerBed",
   groceryById: Map<string, GrocerySummary>,
   groceryLimits: GroceryLimits,
+  searches?: SearchResult[],
 ): AreaScore[] {
   const areaById = new Map(areas.map((area) => [area.id, area]));
-  const searches = pois.map((poi) => searchFromPoi(poi, graph));
+  const resolvedSearches = searches ?? pois.map((poi) => searchFromPoi(poi, graph));
   const perBeds = stations
     .map((station) => station.rent[flatSize]?.perBed)
     .filter((value): value is number => value != null);
@@ -418,7 +420,7 @@ export function scoreStations(
         },
         poi,
         graph,
-        searches[index],
+        resolvedSearches[index],
       ),
       edgeKm: haversineKm(station.lon, station.lat, poi.lon, poi.lat),
     }));
@@ -500,6 +502,62 @@ export function scoreStations(
 
   markPareto(scored);
   return sortRows(scored, sortMode);
+}
+
+export function applyScoreLimits(
+  rows: AreaScore[],
+  pois: Poi[],
+  flatSize: HomeSize,
+  maxPerBed: number | null,
+  constraintMode: ConstraintMode,
+  groceryLimits: GroceryLimits,
+  sortMode: "score" | "rentPerBed",
+): AreaScore[] {
+  const beds = HOME_BEDS[flatSize];
+  const next = rows.map((row) => {
+    const rent = row.station?.rent[flatSize];
+    const quartile = row.station
+      ? rent?.perBedQ1
+      : row.area.rent[flatSize]?.lowerQuartile;
+    const monthlyQuartile = row.station
+      ? rent?.perBedQ1 != null
+        ? rent.perBedQ1 * (rent.bedsDivisor || 1)
+        : null
+      : quartile;
+    const exclusionReasons = applyLimits(
+      pois,
+      row.poiJourneys,
+      constraintMode,
+      budgetRent(
+        row.rentMonthly,
+        row.station ? monthlyQuartile : row.area.rent[flatSize]?.lowerQuartile,
+      ),
+      budgetRent(
+        row.rentPerBed,
+        row.station
+          ? rent?.perBedQ1
+          : quartile != null
+            ? quartile / beds
+            : null,
+      ),
+      null,
+      maxPerBed,
+      row.grocery,
+      groceryLimits,
+    );
+    return {
+      ...row,
+      poiJourneys: row.poiJourneys.map((journey) => ({
+        ...journey,
+        name: pois.find((poi) => poi.id === journey.poiId)?.name ?? journey.name,
+      })),
+      excluded: exclusionReasons.length > 0,
+      exclusionReasons,
+      pareto: false,
+    };
+  });
+  markPareto(next);
+  return sortRows(next, sortMode);
 }
 
 export { scoreColour } from "./colour";

@@ -30,7 +30,18 @@ export interface GraphIndex {
   nodes: Map<string, GraphNode>;
   busStops: GraphNode[];
   lineName: Map<string, string>;
-  ride: Map<string, Array<{ to: string; line: string; minutes: number }>>;
+  ride: Map<
+    string,
+    Array<{
+      to: string;
+      line: string;
+      pattern: string;
+      minutes: number;
+      wait: number;
+      via: string[];
+    }>
+  >;
+  edgeVia: Map<string, string[]>;
   walk: Map<string, Array<{ to: string; minutes: number }>>;
   assumptions: TransitGraph["assumptions"];
 }
@@ -47,6 +58,8 @@ export interface PathLeg {
   toId: string;
   kind: "ride" | "walk";
   line: string | null;
+  pattern: string | null;
+  via: string[];
 }
 
 export function buildGraphIndex(
@@ -54,13 +67,38 @@ export function buildGraphIndex(
   graph: TransitGraph,
   buses?: BusGraph | null,
 ): GraphIndex {
-  const ride = new Map<string, Array<{ to: string; line: string; minutes: number }>>();
+  const ride = new Map<
+    string,
+    Array<{
+      to: string;
+      line: string;
+      pattern: string;
+      minutes: number;
+      wait: number;
+      via: string[];
+    }>
+  >();
   const walk = new Map<string, Array<{ to: string; minutes: number }>>();
   const nodes = new Map<string, GraphNode>();
-  const addRide = (from: string, to: string, line: string, minutes: number) => {
+  const edgeVia = new Map<string, string[]>();
+  const addRide = (
+    from: string,
+    to: string,
+    line: string,
+    minutes: number,
+    pattern = line,
+    wait = graph.assumptions.boardingMinutes,
+    via: string[] = [],
+  ) => {
     const list = ride.get(from) ?? [];
-    list.push({ to, line, minutes });
+    list.push({ to, line, pattern, minutes, wait, via });
     ride.set(from, list);
+    if (via.length) {
+      const key = `${from}|${to}|${line}`;
+      const reverse = `${to}|${from}|${line}`;
+      if (!edgeVia.has(key)) edgeVia.set(key, via);
+      if (!edgeVia.has(reverse)) edgeVia.set(reverse, [...via].reverse());
+    }
   };
   const addWalk = (from: string, to: string, minutes: number) => {
     const list = walk.get(from) ?? [];
@@ -77,8 +115,13 @@ export function buildGraphIndex(
     });
   }
   for (const edge of graph.edges) {
-    addRide(edge.from, edge.to, edge.line, edge.minutes);
-    addRide(edge.to, edge.from, edge.line, edge.minutes);
+    const pattern = edge.pattern ?? edge.line;
+    const wait = edge.waitMinutes ?? graph.assumptions.boardingMinutes;
+    const via = edge.via ?? [];
+    addRide(edge.from, edge.to, edge.line, edge.minutes, pattern, wait, via);
+    if (!edge.directed) {
+      addRide(edge.to, edge.from, edge.line, edge.minutes, pattern, wait, [...via].reverse());
+    }
   }
   for (const edge of graph.walks) {
     addWalk(edge.from, edge.to, edge.minutes);
@@ -98,7 +141,7 @@ export function buildGraphIndex(
       busStops.push(node);
     }
     for (const edge of buses.edges) {
-      addRide(edge.from, edge.to, edge.line, edge.minutes);
+      addRide(edge.from, edge.to, edge.line, edge.minutes, edge.line, graph.assumptions.boardingMinutes);
     }
     for (const link of buses.links) {
       addWalk(link.from, link.to, link.minutes);
@@ -115,6 +158,7 @@ export function buildGraphIndex(
     lineName,
     ride,
     walk,
+    edgeVia,
     assumptions: graph.assumptions,
   };
 }
@@ -222,16 +266,16 @@ function dijkstraFromPoint(lon: number, lat: number, index: GraphIndex): SearchR
     if ((stateCost.get(current.key) ?? Infinity) < current.cost - 1e-9) continue;
     const split = current.key.indexOf("|");
     const stationId = current.key.slice(0, split);
-    const line = current.key.slice(split + 1);
+    const pattern = current.key.slice(split + 1);
     for (const edge of index.ride.get(stationId) ?? []) {
       let extra = edge.minutes;
-      if (!line) extra += index.assumptions.boardingMinutes;
-      else if (line !== edge.line) extra += index.assumptions.interchangeMinutes;
-      const nextKey = `${edge.to}|${edge.line}`;
+      if (!pattern) extra += edge.wait;
+      else if (pattern !== edge.pattern) extra += index.assumptions.interchangeMinutes + edge.wait;
+      const nextKey = `${edge.to}|${edge.pattern}`;
       const nextCost = current.cost + extra;
       if (nextCost + 1e-9 < (stateCost.get(nextKey) ?? Infinity)) {
         stateCost.set(nextKey, nextCost);
-        prev.set(nextKey, { station: stationId, line, via: edge.line });
+        prev.set(nextKey, { station: stationId, line: pattern, via: edge.line });
         push(nextKey, nextCost);
       }
     }
@@ -240,7 +284,7 @@ function dijkstraFromPoint(lon: number, lat: number, index: GraphIndex): SearchR
       const nextCost = current.cost + edge.minutes;
       if (nextCost + 1e-9 < (stateCost.get(nextKey) ?? Infinity)) {
         stateCost.set(nextKey, nextCost);
-        prev.set(nextKey, { station: stationId, line, via: "walk" });
+        prev.set(nextKey, { station: stationId, line: pattern, via: "walk" });
         push(nextKey, nextCost);
       }
     }
@@ -298,6 +342,7 @@ function summarise(stationId: string, result: SearchResult, index: GraphIndex): 
 export function transitLegs(
   originId: string,
   result: SearchResult,
+  index?: GraphIndex,
 ): { legs: PathLeg[]; boardId: string; alightId: string } | null {
   const keys = walkBack(originId, result);
   if (!keys.length) return null;
@@ -309,9 +354,17 @@ export function transitLegs(
     const step = result.prev.get(keys[i]);
     if (!step) continue;
     if (step.via === "walk" || step.via === "walk-in") {
-      legs.push({ fromId, toId, kind: "walk", line: null });
+      legs.push({ fromId, toId, kind: "walk", line: null, pattern: null, via: [] });
     } else {
-      legs.push({ fromId, toId, kind: "ride", line: step.via });
+      const via = index?.edgeVia.get(`${fromId}|${toId}|${step.via}`) ?? [];
+      legs.push({
+        fromId,
+        toId,
+        kind: "ride",
+        line: step.via,
+        pattern: keys[i + 1].slice(keys[i + 1].indexOf("|") + 1),
+        via,
+      });
     }
   }
   const boardId = keys[0].slice(0, keys[0].indexOf("|"));

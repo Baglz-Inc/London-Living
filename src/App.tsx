@@ -6,20 +6,21 @@ import type {
   CityBundle,
   HomeSize,
   PlaceRecord,
-  StationRecord,
   StationsBundle,
   TransitGraph,
 } from "./city/schema";
+import LimitInput from "./components/LimitInput";
 import MapErrorBoundary from "./components/MapErrorBoundary";
 import MapView from "./components/MapView";
 import PlaceDetail from "./components/PlaceDetail";
 import ModeToggles from "./components/ModeToggles";
 import { buildDrawnRoutes } from "./scoring/drawRoutes";
+import { buildFlowMap, emptyFlowMap } from "./scoring/flowMap";
 import { haversineKm } from "./scoring/geo";
 import { clearlyOverLimit } from "./scoring/visibleModes";
 import { summariseGroceries, type GrocerySummary } from "./scoring/grocery";
 import { derivedFactorWeights, moveItem, rocPercent } from "./scoring/priority";
-import { scoreAreas, scoreStations, type AreaScore } from "./scoring/score";
+import { applyScoreLimits, scoreAreas, scoreStations, type AreaScore } from "./scoring/score";
 import {
   cachedStreetRoute,
   fallbackStreetRoute,
@@ -27,7 +28,7 @@ import {
   type StreetRoute,
 } from "./scoring/streetRoute";
 import { buildGraphIndex, searchFromPoi, transitLegs } from "./scoring/travel";
-import { PRESETS } from "./state/presets";
+import { PRESETS, resolvePresetPois } from "./state/presets";
 import {
   FACTOR_LABELS,
   HOME_LABELS,
@@ -73,12 +74,21 @@ export default function App() {
   const [dragPoi, setDragPoi] = useState<number | null>(null);
   const [dragFactor, setDragFactor] = useState<number | null>(null);
   const sidebarRef = useRef<HTMLElement | null>(null);
-  const sidebarScroll = useRef(0);
+  const tabPanelRef = useRef<HTMLDivElement | null>(null);
+  const tabScroll = useRef<Record<string, number>>({});
   const hadSelection = useRef(false);
+  const [sidebarTab, setSidebarTab] = useState<
+    "candidates" | "places" | "priorities" | "rent" | "lines" | "presets" | "about"
+  >("candidates");
+  const [flowScope, setFlowScope] = useState<"candidates" | "all">("candidates");
+  const [flowWeightScore, setFlowWeightScore] = useState(false);
+  const [flowPoiId, setFlowPoiId] = useState<string | null>(null);
+  const [highlightLine, setHighlightLine] = useState<string | null>(null);
+  const [hoverLine, setHoverLine] = useState<string | null>(null);
 
   const rememberSidebar = () => {
-    if (!hadSelection.current && sidebarRef.current) {
-      sidebarScroll.current = sidebarRef.current.scrollTop;
+    if (tabPanelRef.current) {
+      tabScroll.current[sidebarTab] = tabPanelRef.current.scrollTop;
     }
   };
 
@@ -119,7 +129,7 @@ export default function App() {
         setGroceries(nextGroceries);
         setLineShapes(nextShapes);
         setBusGraph(nextBuses);
-        setState(readState(nextCity));
+        setState(readState(nextCity, nextStations.stations));
       })
       .catch((err: Error) => setError(err.message));
   }, []);
@@ -150,51 +160,110 @@ export default function App() {
     return map;
   }, [groceries, stationsBundle, city]);
 
-  const stationScores = useMemo(() => {
+  const poiTravelKey = state
+    ? withPoiWeights(state.pois)
+        .map(
+          (poi) =>
+            `${poi.id}:${poi.lat.toFixed(5)}:${poi.lon.toFixed(5)}:${poi.modes.transit}${poi.modes.walk}${poi.modes.cycle}`,
+        )
+        .join("|")
+    : "";
+
+  const poiSearches = useMemo(() => {
+    if (!graph || !state) return [];
+    return withPoiWeights(state.pois).map((poi) => searchFromPoi(poi, graph));
+  }, [graph, poiTravelKey]);
+
+  const stationBase = useMemo(() => {
     if (!city || !state || !stationsBundle || !graph || !graphData || !weights) {
       return [];
     }
     const pois = withPoiWeights(state.pois);
-    const limits = { largeWalkMin: state.largeWalkMin, lateWalkMin: state.lateWalkMin };
     return scoreStations(
       stationsBundle.stations,
       city.areas,
       pois,
       weights,
       state.flatSize,
-      state.maxRent,
-      state.maxPerBed,
-      state.constraintMode,
+      null,
+      null,
+      "minutes",
       graph,
       graphData.assumptions.stationAccessMinutes,
-      state.sortMode,
+      "score",
       groceryById,
-      limits,
+      { largeWalkMin: null, lateWalkMin: null },
+      poiSearches,
     );
-  }, [city, state, stationsBundle, graph, graphData, weights, groceryById]);
+  }, [city, stationsBundle, graph, graphData, weights, groceryById, poiTravelKey, state?.flatSize]);
 
-  const scores = useMemo(() => {
-    if (!city || !geometry || !state || !stationsBundle || !graph || !graphData || !weights) {
+  const stationScores = useMemo(() => {
+    if (!state) return [];
+    return applyScoreLimits(
+      stationBase,
+      withPoiWeights(state.pois),
+      state.flatSize,
+      state.maxPerBed,
+      state.constraintMode,
+      { largeWalkMin: state.largeWalkMin, lateWalkMin: state.lateWalkMin },
+      state.sortMode,
+    );
+  }, [
+    stationBase,
+    state?.pois,
+    state?.flatSize,
+    state?.maxPerBed,
+    state?.constraintMode,
+    state?.largeWalkMin,
+    state?.lateWalkMin,
+    state?.sortMode,
+  ]);
+
+  const boroughBase = useMemo(() => {
+    if (!city || !geometry || !state || !graph || !weights) {
       return [];
     }
-    if (state.view === "stations") return stationScores;
-    const pois = withPoiWeights(state.pois);
-    const limits = { largeWalkMin: state.largeWalkMin, lateWalkMin: state.lateWalkMin };
     return scoreAreas(
       city.areas,
       geometry,
-      pois,
+      withPoiWeights(state.pois),
       weights,
       state.flatSize,
-      state.maxRent,
+      null,
+      null,
+      "minutes",
+      graph,
+      "score",
+      groceryById,
+      { largeWalkMin: null, lateWalkMin: null },
+      poiSearches,
+    );
+  }, [city, geometry, graph, weights, groceryById, poiTravelKey, state?.flatSize]);
+
+  const scores = useMemo(() => {
+    if (!state) return [];
+    if (state.view === "stations") return stationScores;
+    return applyScoreLimits(
+      boroughBase,
+      withPoiWeights(state.pois),
+      state.flatSize,
       state.maxPerBed,
       state.constraintMode,
-      graph,
+      { largeWalkMin: state.largeWalkMin, lateWalkMin: state.lateWalkMin },
       state.sortMode,
-      groceryById,
-      limits,
     );
-  }, [city, geometry, state, stationsBundle, graph, graphData, weights, groceryById, stationScores]);
+  }, [
+    boroughBase,
+    stationScores,
+    state?.view,
+    state?.pois,
+    state?.flatSize,
+    state?.maxPerBed,
+    state?.constraintMode,
+    state?.largeWalkMin,
+    state?.lateWalkMin,
+    state?.sortMode,
+  ]);
 
   const selected = scores.find((row) => row.id === state?.selectedId) ?? null;
   const compareRows = scores.filter((row) => state?.compareIds.includes(row.id));
@@ -204,7 +273,6 @@ export default function App() {
         state.presetId ?? "",
         state.constraintMode,
         state.flatSize,
-        state.maxRent ?? "",
         state.maxPerBed ?? "",
         state.largeWalkMin ?? "",
         state.lateWalkMin ?? "",
@@ -223,10 +291,51 @@ export default function App() {
     setFocusNonce((value) => value + 1);
   }, [focusSignature]);
 
-  const drawSearches = useMemo(() => {
-    if (!graph || !state) return [];
-    return withPoiWeights(state.pois).map((poi) => searchFromPoi(poi, graph));
-  }, [graph, state]);
+  const drawSearches = poiSearches;
+
+  const flowMap = useMemo(() => {
+    if (sidebarTab !== "lines" || !graph || !state) return emptyFlowMap();
+    return buildFlowMap({
+      pois: withPoiWeights(state.pois),
+      searches: poiSearches,
+      stations: stationScores,
+      graph,
+      shapes: lineShapes,
+      scope: flowScope,
+      weightByScore: flowWeightScore,
+      poiId: flowPoiId,
+    });
+  }, [
+    sidebarTab,
+    graph,
+    state?.pois,
+    poiSearches,
+    stationScores,
+    lineShapes,
+    flowScope,
+    flowWeightScore,
+    flowPoiId,
+  ]);
+
+  const flowBounds = useMemo(() => {
+    let bounds: [number, number, number, number] | null = null;
+    for (const feature of flowMap.geojson.features) {
+      if (feature.geometry.type !== "LineString") continue;
+      for (const point of feature.geometry.coordinates) {
+        const lon = point[0];
+        const lat = point[1];
+        bounds = bounds
+          ? [
+              Math.min(bounds[0], lon),
+              Math.min(bounds[1], lat),
+              Math.max(bounds[2], lon),
+              Math.max(bounds[3], lat),
+            ]
+          : [lon, lat, lon, lat];
+      }
+    }
+    return bounds;
+  }, [flowMap]);
 
   const drawnRoutes = useMemo(() => {
     const empty = {
@@ -267,16 +376,21 @@ export default function App() {
   }, [state?.selectedId]);
 
   useEffect(() => {
-    const node = sidebarRef.current;
-    if (!node) return;
     if (state?.selectedId && !hadSelection.current) {
-      node.scrollTop = 0;
       hadSelection.current = true;
+      if (sidebarRef.current) sidebarRef.current.scrollTop = 0;
     } else if (!state?.selectedId && hadSelection.current) {
-      node.scrollTop = sidebarScroll.current;
       hadSelection.current = false;
+      if (tabPanelRef.current) {
+        tabPanelRef.current.scrollTop = tabScroll.current[sidebarTab] ?? 0;
+      }
     }
-  }, [state?.selectedId]);
+  }, [state?.selectedId, sidebarTab]);
+
+  useEffect(() => {
+    if (state?.selectedId || !tabPanelRef.current) return;
+    tabPanelRef.current.scrollTop = tabScroll.current[sidebarTab] ?? 0;
+  }, [sidebarTab, state?.selectedId]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -429,39 +543,25 @@ export default function App() {
     setPlacing(false);
   };
 
-  const stationByName = (name: string): StationRecord | undefined =>
-    stationsBundle.stations.find((station) => station.name === name);
-
   const applyPreset = (id: string) => {
     const preset = PRESETS.find((item) => item.id === id);
     if (!preset) return;
+    setSidebarTab("candidates");
+    tabScroll.current.candidates = 0;
     setState((current) => {
       if (!current) return current;
-      let pois = current.pois;
-      if (preset.pois) {
-        pois = preset.pois.map((poi) => {
-          const station =
-            poi.name === "Work"
-              ? stationByName("London Bridge")
-              : poi.name === "Hockey"
-                ? stationByName("Alexandra Palace")
-                : poi.name === "Paddington"
-                  ? stationByName("Paddington")
-                  : undefined;
-          return {
-            ...poi,
-            id: newPoiId(),
-            lat: station?.lat ?? poi.lat,
-            lon: station?.lon ?? poi.lon,
-            modes: { ...poi.modes },
-          };
-        });
-      }
+      const pois = preset.pois
+        ? resolvePresetPois(preset, stationsBundle.stations)
+        : current.pois;
       return {
         ...current,
         factorOrder: [...preset.factorOrder],
         factorOff: [...(preset.factorOff ?? [])],
         flatSize: preset.flatSize ?? current.flatSize,
+        maxRent: null,
+        maxPerBed: preset.maxPerBed ?? null,
+        largeWalkMin: preset.largeWalkMin ?? null,
+        lateWalkMin: preset.lateWalkMin ?? null,
         pois: withPoiWeights(pois),
         presetId: preset.id,
         view: "stations",
@@ -562,6 +662,15 @@ export default function App() {
               routeBounds={drawnRoutes.bounds}
               routeFitKey={`${state.selectedId ?? ""}:${routePoiId}:${detailTab}:${Object.keys(streetRoutes).length}`}
               fitPlace={detailTab !== "routes"}
+              flowMode={sidebarTab === "lines" && !state.selectedId}
+              flowEdges={flowMap.geojson}
+              flowBase={flowMap.baseGeojson}
+              flowBounds={flowBounds}
+              flowFitKey={`${flowScope}:${flowPoiId ?? "all"}:${flowWeightScore}:${flowMap.tripCount}:${flowMap.geojson.features.length}`}
+              highlightLine={hoverLine ?? highlightLine}
+              onHighlightLine={(id) =>
+                setHighlightLine((current) => (current === id ? null : id))
+              }
               onSelect={(id) => {
                 rememberSidebar();
                 setState((current) => (current ? { ...current, selectedId: id } : current));
@@ -659,7 +768,10 @@ export default function App() {
           </div>
         </section>
 
-        <aside className="sidebar" ref={sidebarRef}>
+        <aside
+          className={`sidebar ${selected ? "detail-open" : "tabs-open"}`}
+          ref={sidebarRef}
+        >
           {selected ? (
             <PlaceDetail
               row={selected}
@@ -693,6 +805,35 @@ export default function App() {
             />
           ) : (
           <>
+          <div className="detail-tabs sidebar-tabs" role="tablist" aria-label="Sidebar sections">
+            {(
+              [
+                ["candidates", `Candidates (${openRanked.length})`],
+                ["places", "Places"],
+                ["priorities", "Priorities"],
+                ["rent", "Rent"],
+                ["lines", "Lines"],
+                ["presets", "Presets"],
+                ["about", "About/Data"],
+              ] as Array<[typeof sidebarTab, string]>
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={sidebarTab === id}
+                className={sidebarTab === id ? "active" : ""}
+                onClick={() => {
+                  rememberSidebar();
+                  setSidebarTab(id);
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="sidebar-tab-panel" ref={tabPanelRef}>
+          {sidebarTab === "presets" && (
           <section className="card">
             <h2>Presets</h2>
             <div className="presets">
@@ -710,7 +851,9 @@ export default function App() {
               ))}
             </div>
           </section>
+          )}
 
+          {sidebarTab === "places" && (
           <section className="card">
             <h2>Places and travel limits</h2>
             <p className="muted">
@@ -833,20 +976,17 @@ export default function App() {
                   />
                   <label className="field minutes-field">
                     {state.constraintMode === "minutes" ? "Max minutes" : "Max km"}
-                    <input
-                      type="number"
+                    <LimitInput
                       min={0}
                       step={state.constraintMode === "minutes" ? 1 : 0.5}
-                      placeholder="None"
+                      placeholder="Any"
                       value={
                         state.constraintMode === "minutes"
-                          ? (poi.maxTravelMin ?? "")
-                          : (poi.maxDistanceKm ?? "")
+                          ? poi.maxTravelMin
+                          : poi.maxDistanceKm
                       }
-                      aria-label="Maximum travel limit"
-                      onChange={(event) => {
-                        const value =
-                          event.target.value === "" ? null : Number(event.target.value);
+                      ariaLabel="Maximum travel limit"
+                      onApply={(value) => {
                         if (state.constraintMode === "minutes") {
                           setPoi(poi.id, { maxTravelMin: value });
                         } else {
@@ -877,7 +1017,9 @@ export default function App() {
               </div>
             ))}
           </section>
+          )}
 
+          {sidebarTab === "priorities" && (
           <section className="card">
             <h2>Score priority</h2>
             <p className="muted">
@@ -955,11 +1097,21 @@ export default function App() {
               );
             })}
           </section>
+          )}
 
-          <section className="card">
+          {sidebarTab === "rent" && (
+          <section className="card rent-card">
             <h2>Home size and rent</h2>
-            <label className="field">
-              Bedrooms and people
+            <label className="rent-row">
+              <span className="rent-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18">
+                  <path
+                    fill="currentColor"
+                    d="M4 11h16v8H4zm1-4h3v3H5zm5 0h4v3h-4zm6 0h3v3h-3zM7 4h10v2H7z"
+                  />
+                </svg>
+              </span>
+              <span className="rent-label">Home size</span>
               <select
                 value={state.flatSize}
                 onChange={(event) => update({ flatSize: event.target.value as HomeSize })}
@@ -971,67 +1123,96 @@ export default function App() {
                 ))}
               </select>
             </label>
-            <p className="weight-note">
-              Rent caps keep an area when its cheaper quarter of listings (lower quartile) is within budget.
-            </p>
-            <label className="field">
-              Maximum rent per bed (£/bed/mo)
-              <input
-                type="number"
+            <label className="rent-row">
+              <span className="rent-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18">
+                  <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" strokeWidth="2" />
+                  <path
+                    fill="currentColor"
+                    d="M12.8 7.2h-1.5v1.1c-1.3.2-2.2 1-2.2 2.2 0 1.4 1.1 2 2.5 2.4 1 .3 1.4.6 1.4 1.1 0 .6-.5.9-1.3.9-.9 0-1.5-.4-1.8-1.1l-1.4.6c.4 1.1 1.4 1.8 2.8 2v1.2h1.5v-1.2c1.4-.2 2.4-1.1 2.4-2.4 0-1.5-1.1-2.1-2.6-2.5-.9-.2-1.3-.5-1.3-1 0-.5.4-.8 1.1-.8.7 0 1.2.3 1.5.9l1.3-.6c-.4-.9-1.2-1.5-2.4-1.7z"
+                  />
+                </svg>
+              </span>
+              <span className="rent-label">
+                Max per bed
+                <button
+                  className="info-dot"
+                  type="button"
+                  title="A place stays open when the lower of its typical rent per bed and its lower quartile is within this cap. The lower quartile is the cheaper quarter of the listings."
+                  aria-label="How the rent cap works"
+                >
+                  i
+                </button>
+              </span>
+              <LimitInput
                 min={0}
-                placeholder="No cap"
-                value={state.maxPerBed ?? ""}
-                onChange={(event) =>
-                  update({
-                    maxPerBed: event.target.value === "" ? null : Number(event.target.value),
-                  })
-                }
+                value={state.maxPerBed}
+                ariaLabel="Maximum rent per bed"
+                suffix="/mo"
+                onApply={(value) => update({ maxPerBed: value })}
               />
             </label>
-            <label className="field">
-              Maximum monthly rent (£)
-              <input
-                type="number"
-                min={0}
-                placeholder="No cap"
-                value={state.maxRent ?? ""}
-                onChange={(event) =>
-                  update({
-                    maxRent: event.target.value === "" ? null : Number(event.target.value),
-                  })
-                }
-              />
-            </label>
-            <label className="field">
-              Large supermarket within this walk (minutes)
-              <input
-                type="number"
+            <label className="rent-row">
+              <span className="rent-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18">
+                  <path
+                    fill="currentColor"
+                    d="M7 18a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm10 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM3 4h2l1 2h13l-2 8H8L6.2 6H3zm6.2 8h6.9l1.2-5H8.1z"
+                  />
+                </svg>
+              </span>
+              <span className="rent-label">
+                Big supermarket
+                <button
+                  className="info-dot"
+                  type="button"
+                  title="Keep a place only when a large supermarket is within this walk."
+                  aria-label="How the supermarket limit works"
+                >
+                  i
+                </button>
+              </span>
+              <LimitInput
                 min={1}
-                placeholder="No grocery limit"
-                value={state.largeWalkMin ?? ""}
-                onChange={(event) =>
-                  update({
-                    largeWalkMin: event.target.value === "" ? null : Number(event.target.value),
-                  })
-                }
+                value={state.largeWalkMin}
+                ariaLabel="Big supermarket walk minutes"
+                suffix="min walk"
+                onApply={(value) => update({ largeWalkMin: value })}
               />
             </label>
-            <label className="field">
-              Store open until midnight or 24 hours within this walk (minutes)
-              <input
-                type="number"
+            <label className="rent-row">
+              <span className="rent-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18">
+                  <path
+                    fill="currentColor"
+                    d="M14.5 3.1A8.5 8.5 0 1 0 21 14.2 7 7 0 0 1 14.5 3.1z"
+                  />
+                </svg>
+              </span>
+              <span className="rent-label">
+                Open late
+                <button
+                  className="info-dot"
+                  type="button"
+                  title="Keep a place only when a store that stays open until midnight or 24 hours is within this walk."
+                  aria-label="How the late store limit works"
+                >
+                  i
+                </button>
+              </span>
+              <LimitInput
                 min={1}
-                placeholder="No late-night limit"
-                value={state.lateWalkMin ?? ""}
-                onChange={(event) =>
-                  update({
-                    lateWalkMin: event.target.value === "" ? null : Number(event.target.value),
-                  })
-                }
+                value={state.lateWalkMin}
+                ariaLabel="Late store walk minutes"
+                suffix="min walk"
+                onApply={(value) => update({ lateWalkMin: value })}
               />
             </label>
           </section>
+          )}
 
+          {sidebarTab === "candidates" && (
+          <>
           <section className="card">
             <h2>{state.view === "stations" ? "Ranked stations" : "Ranked boroughs"}</h2>
             <label className="field">
@@ -1084,7 +1265,6 @@ export default function App() {
                         </span>
                       ) : null}
                       {row.poiJourneys
-                        .slice(0, 3)
                         .map((item) =>
                           item.journey.best
                             ? ` · ${item.name} ${item.journey.best.label}`
@@ -1100,7 +1280,119 @@ export default function App() {
           </section>
 
           {compareRows.length >= 2 && <ComparePanel rows={compareRows} />}
+          </>
+          )}
 
+          {sidebarTab === "lines" && (
+          <section className="card">
+            <h2>Lines</h2>
+            <p className="hint">Fastest transit paths from each station to the pins.</p>
+            <div className="segmented" role="group" aria-label="Station scope">
+              <button
+                type="button"
+                className={flowScope === "candidates" ? "active" : ""}
+                onClick={() => setFlowScope("candidates")}
+              >
+                Candidates
+              </button>
+              <button
+                type="button"
+                className={flowScope === "all" ? "active" : ""}
+                onClick={() => setFlowScope("all")}
+              >
+                All London
+              </button>
+            </div>
+            <label className="toggle flow-toggle">
+              <input
+                type="checkbox"
+                checked={flowWeightScore}
+                onChange={(event) => setFlowWeightScore(event.target.checked)}
+              />
+              Weight by score
+            </label>
+            <div className="poi-chips" role="group" aria-label="Place filter">
+              <button
+                type="button"
+                className={flowPoiId ? "" : "active"}
+                onClick={() => setFlowPoiId(null)}
+              >
+                All
+              </button>
+              {state.pois.map((poi) => (
+                <button
+                  key={poi.id}
+                  type="button"
+                  className={flowPoiId === poi.id ? "active" : ""}
+                  onClick={() => setFlowPoiId(poi.id)}
+                >
+                  {poi.name}
+                </button>
+              ))}
+            </div>
+            <p className="hint">
+              {flowScope === "candidates"
+                ? `${stationScores.filter((row) => !row.excluded).length} stations, ${flowMap.tripCount} trips`
+                : `${stationScores.length} stations, ${flowMap.tripCount} trips`}
+            </p>
+            <h3>Ranked lines</h3>
+            <div className="flow-list">
+              {flowMap.lines.map((line) => (
+                <button
+                  key={line.id}
+                  type="button"
+                  className={`flow-row${(hoverLine ?? highlightLine) === line.id ? " active" : ""}`}
+                  onMouseEnter={() => setHoverLine(line.id)}
+                  onMouseLeave={() => setHoverLine(null)}
+                  onClick={() =>
+                    setHighlightLine((current) => (current === line.id ? null : line.id))
+                  }
+                >
+                  <i className="flow-swatch" style={{ background: line.colour }} />
+                  <span className="flow-main">
+                    <strong>{line.name}</strong>
+                    <span className="flow-bar">
+                      <i style={{ width: `${Math.max(line.share * 100, 2)}%`, background: line.colour }} />
+                    </span>
+                  </span>
+                  <span className="flow-share">{Math.round(line.share * 100)}%</span>
+                </button>
+              ))}
+            </div>
+            {flowMap.busRoutes.length ? (
+              <>
+                <h3>Top bus routes</h3>
+                <ul className="flow-plain">
+                  {flowMap.busRoutes.map((line) => (
+                    <li key={line.id}>
+                      {line.name} · {Math.round(line.share * 100)}%
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
+            <h3>Busiest corridors</h3>
+            <ul className="flow-plain">
+              {flowMap.corridors.map((corridor) => (
+                <li key={`${corridor.line}:${corridor.fromName}:${corridor.toName}`}>
+                  {corridor.name}, {corridor.fromName} to {corridor.toName}
+                  {" · "}
+                  {Math.round(corridor.share * 100)}% peak
+                </li>
+              ))}
+            </ul>
+            <h3>Interchanges</h3>
+            <ul className="flow-plain">
+              {flowMap.interchanges.map((stop) => (
+                <li key={stop.id}>
+                  {stop.name} · {Math.round(stop.share * 100)}%
+                </li>
+              ))}
+            </ul>
+          </section>
+          )}
+
+          {sidebarTab === "about" && (
           <section className="card sources">
             <h2>Sources and method</h2>
             <p>
@@ -1109,6 +1401,8 @@ export default function App() {
               lists. Proximity uses the fastest allowed mode and a decay of 1 / (1 + minutes / 20).
               Walking uses 4.8 km/h. Cycling uses 15.5 km/h. Both multiply straight-line distance
               by 1.25. Transit uses the bundled station graph.
+              The Lines tab adds the fastest transit path from each station to each pin.
+              It weights each trip by the pin priority. It can also weight each trip by the station score.
             </p>
             <p>
               The grocery index uses Geolytix store points and OpenStreetMap hours. A missing OSM
@@ -1128,6 +1422,8 @@ export default function App() {
             </ul>
             <p>Grocery build date: {groceries.builtAt}.</p>
           </section>
+          )}
+          </div>
           </>
           )}
         </aside>

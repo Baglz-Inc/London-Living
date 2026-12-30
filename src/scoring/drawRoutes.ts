@@ -65,7 +65,7 @@ export function buildDrawnRoutes(args: {
     const offset = args.focusPoiId ? 0 : (index - (args.pois.length - 1) / 2) * 3;
 
     if (modes.has("transit") && search) {
-      const path = transitLegs(originNode, search);
+      const path = transitLegs(originNode, search, args.graph);
       if (path) {
         const board = args.graph.nodes.get(path.boardId);
         if (
@@ -127,9 +127,14 @@ export function buildDrawnRoutes(args: {
           while (
             end < path.legs.length &&
             path.legs[end].kind === "ride" &&
-            path.legs[end].line === leg.line
+            path.legs[end].pattern === leg.pattern
           ) {
-            const next = args.graph.nodes.get(path.legs[end].toId);
+            const ride = path.legs[end];
+            for (const viaId of ride.via) {
+              const via = args.graph.nodes.get(viaId);
+              if (via) stations.push(via);
+            }
+            const next = args.graph.nodes.get(ride.toId);
             if (next) stations.push(next);
             end += 1;
           }
@@ -153,14 +158,14 @@ export function buildDrawnRoutes(args: {
             }),
           );
           bounds = extendBounds(bounds, coords);
-          if (previousLine && leg.line && previousLine !== leg.line) {
+          if (previousLine && leg.pattern && previousLine !== leg.pattern) {
             changes.push({
               type: "Feature",
               properties: { poiId: poi.id, label: from.name },
               geometry: { type: "Point", coordinates: [from.lon, from.lat] },
             });
           }
-          previousLine = leg.line;
+          previousLine = leg.pattern;
           cursor = end;
         }
 

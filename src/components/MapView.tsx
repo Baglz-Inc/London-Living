@@ -39,10 +39,17 @@ interface MapViewProps {
   routeBounds: [number, number, number, number] | null;
   routeFitKey: string;
   fitPlace: boolean;
+  flowMode: boolean;
+  flowEdges: GeoJSON.FeatureCollection;
+  flowBase: GeoJSON.FeatureCollection;
+  flowBounds: [number, number, number, number] | null;
+  flowFitKey: string;
+  highlightLine: string | null;
   onSelect: (id: string) => void;
   onHover: (id: string | null) => void;
   onPlace: (lat: number, lon: number) => void;
   onMovePoi: (id: string, lat: number, lon: number) => void;
+  onHighlightLine: (id: string | null) => void;
 }
 
 const BASE_STYLE = {
@@ -107,10 +114,17 @@ export default function MapView({
   routeBounds,
   routeFitKey,
   fitPlace,
+  flowMode,
+  flowEdges,
+  flowBase,
+  flowBounds,
+  flowFitKey,
+  highlightLine,
   onSelect,
   onHover,
   onPlace,
   onMovePoi,
+  onHighlightLine,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
@@ -123,13 +137,15 @@ export default function MapView({
   const viewRef = useRef(view);
   const stationsRef = useRef(stations);
   const scoresRef = useRef(scores);
-  const callbacks = useRef({ onSelect, onHover, onPlace, onMovePoi });
+  const callbacks = useRef({ onSelect, onHover, onPlace, onMovePoi, onHighlightLine });
+  const flowModeRef = useRef(flowMode);
 
   placingRef.current = placing;
   viewRef.current = view;
   stationsRef.current = stations;
   scoresRef.current = scores;
-  callbacks.current = { onSelect, onHover, onPlace, onMovePoi };
+  flowModeRef.current = flowMode;
+  callbacks.current = { onSelect, onHover, onPlace, onMovePoi, onHighlightLine };
 
   const range = useMemo(() => activeScoreRange(scores), [scores]);
   const scoreById = useMemo(() => new Map(scores.map((row) => [row.id, row])), [scores]);
@@ -297,6 +313,8 @@ export default function MapView({
       map.addSource("groceries", { type: "geojson", data: emptyCollection() });
       map.addSource("routes", { type: "geojson", data: emptyCollection() });
       map.addSource("route-changes", { type: "geojson", data: emptyCollection() });
+      map.addSource("flow-base", { type: "geojson", data: emptyCollection() });
+      map.addSource("flow-edges", { type: "geojson", data: emptyCollection() });
 
       map.addLayer({
         id: "borough-fill",
@@ -370,6 +388,28 @@ export default function MapView({
         paint: {
           "line-color": ["case", ["get", "active"], "#163038", "#f8fafc"],
           "line-width": ["case", ["get", "active"], 2.2, 1],
+        },
+      });
+      map.addLayer({
+        id: "flow-base",
+        type: "line",
+        source: "flow-base",
+        layout: { visibility: "none" },
+        paint: {
+          "line-color": "#c5ced3",
+          "line-width": 1.1,
+          "line-opacity": 0.55,
+        },
+      });
+      map.addLayer({
+        id: "flow-edges",
+        type: "line",
+        source: "flow-edges",
+        layout: { visibility: "none", "line-cap": "round", "line-join": "round" },
+        paint: {
+          "line-color": ["get", "colour"],
+          "line-width": ["get", "width"],
+          "line-opacity": ["get", "opacity"],
         },
       });
       map.addLayer({
@@ -511,6 +551,29 @@ export default function MapView({
       map.on("mouseleave", "grocery-dots", () => {
         map.getCanvas().style.cursor = "";
       });
+      map.on("mousemove", "flow-edges", (event: MapLayerMouseEvent) => {
+        if (!flowModeRef.current) return;
+        const feature = event.features?.[0];
+        if (!feature || !popupRef.current) return;
+        const props = feature.properties ?? {};
+        const share = Number(props.share ?? 0);
+        map.getCanvas().style.cursor = "pointer";
+        popupRef.current
+          .setLngLat(event.lngLat)
+          .setHTML(
+            `<strong>${props.name}</strong><br/>${(share * 100).toFixed(1)}% of trips`,
+          )
+          .addTo(map);
+      });
+      map.on("mouseleave", "flow-edges", () => {
+        map.getCanvas().style.cursor = "";
+        popupRef.current?.remove();
+      });
+      map.on("click", "flow-edges", (event: MapLayerMouseEvent) => {
+        if (!flowModeRef.current) return;
+        const group = event.features?.[0]?.properties?.group;
+        if (typeof group === "string") callbacks.current.onHighlightLine(group);
+      });
       map.on("click", (event) => {
         if (!placingRef.current) return;
         const hits = map.queryRenderedFeatures(event.point, {
@@ -550,6 +613,8 @@ export default function MapView({
     setSource(map, "groceries", groceryData);
     setSource(map, "routes", routes);
     setSource(map, "route-changes", routeChanges);
+    setSource(map, "flow-base", flowBase);
+    setSource(map, "flow-edges", flowEdges);
 
     const stationsView = view === "stations";
     const flat = dimension === "2d";
@@ -561,9 +626,58 @@ export default function MapView({
       (showBoundaries || view === "boroughs") && (!selectedId || view === "boroughs"),
     );
     setVisible(map, "zone-fill", stationsView && flat);
-    setVisible(map, "zone-extrusion", stationsView && !flat);
+    setVisible(map, "zone-extrusion", stationsView && !flat && !flowMode);
     setVisible(map, "zone-line", stationsView);
     setVisible(map, "station-dots", stationsView && showStationDots && flat);
+    setVisible(map, "flow-base", flowMode);
+    setVisible(map, "flow-edges", flowMode);
+    if (map.getLayer("zone-fill")) {
+      map.setPaintProperty(
+        "zone-fill",
+        "fill-opacity",
+        flowMode
+          ? 0.06
+          : [
+              "case",
+              ["get", "active"],
+              0.28,
+              ["get", "excluded"],
+              0.42,
+              ["get", "lowConfidence"],
+              0.48,
+              0.78,
+            ],
+      );
+    }
+    if (map.getLayer("zone-line")) {
+      map.setPaintProperty("zone-line", "line-opacity", flowMode ? 0.12 : 1);
+    }
+    if (map.getLayer("station-dots")) {
+      map.setPaintProperty("station-dots", "circle-opacity", flowMode ? 0.18 : ["case", ["get", "excluded"], 0.45, 0.95]);
+    }
+    if (map.getLayer("borough-fill")) {
+      map.setPaintProperty("borough-fill", "fill-opacity", flowMode ? 0.08 : ["case", ["get", "active"], 0.28, 0.72]);
+    }
+    const highlight = highlightLine;
+    if (map.getLayer("flow-edges")) {
+      map.setPaintProperty(
+        "flow-edges",
+        "line-opacity",
+        highlight
+          ? ["case", ["==", ["get", "group"], highlight], ["get", "opacity"], 0.08]
+          : ["get", "opacity"],
+      );
+      map.setPaintProperty(
+        "flow-edges",
+        "line-width",
+        highlight
+          ? ["case", ["==", ["get", "group"], highlight], ["*", ["get", "width"], 1.35], ["get", "width"]]
+          : ["get", "width"],
+      );
+    }
+    if (map.getLayer("flow-base")) {
+      map.setPaintProperty("flow-base", "line-opacity", highlight ? 0.18 : 0.55);
+    }
     setVisible(map, "grocery-dots", showGroceries);
     setVisible(map, "route-casing", routes.features.length > 0);
     setVisible(map, "route-solid", routes.features.length > 0);
@@ -577,6 +691,10 @@ export default function MapView({
     groceryData,
     routes,
     routeChanges,
+    flowEdges,
+    flowBase,
+    flowMode,
+    highlightLine,
     view,
     dimension,
     showBoundaries,
@@ -599,6 +717,7 @@ export default function MapView({
     if (!map || !ready) return;
     const pitch = dimension === "3d" ? 52 : 0;
     const bearing = dimension === "3d" ? -15 : 0;
+    if (flowMode) return;
     if (focusMode === "london") {
       const [[west, south], [east, north]] = city.city.bounds;
       map.fitBounds(
@@ -640,7 +759,27 @@ export default function MapView({
       pitch,
       bearing,
     });
-  }, [focusMode, focusNonce, city, scores, pois, dimension, ready]);
+  }, [focusMode, focusNonce, city, scores, pois, dimension, ready, flowMode]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready || !flowMode || !flowBounds) return;
+    const pitch = dimension === "3d" ? 52 : 0;
+    const bearing = dimension === "3d" ? -15 : 0;
+    map.fitBounds(
+      [
+        [flowBounds[0], flowBounds[1]],
+        [flowBounds[2], flowBounds[3]],
+      ],
+      {
+        padding: { top: 108, bottom: 56, left: 48, right: 48 },
+        duration: 800,
+        maxZoom: 12.4,
+        pitch,
+        bearing,
+      },
+    );
+  }, [flowMode, flowBounds, flowFitKey, dimension, ready]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -699,7 +838,22 @@ export default function MapView({
   return (
     <div className="map-shell">
       <div ref={containerRef} className="map" />
-      <div className="map-legend" aria-label="Score legend">
+      <div className="map-legend" aria-label={flowMode ? "Line flow legend" : "Score legend"}>
+        {flowMode ? (
+          <>
+            <div className="legend-title">Transit flow</div>
+            <div className="legend-keys">
+              <span>Thicker lines carry more trips</span>
+              <span>
+                <i className="swatch route-bus" /> Bus
+              </span>
+              <span>
+                <i className="swatch poi" /> POI pin
+              </span>
+            </div>
+          </>
+        ) : (
+          <>
         <div className="legend-title">Score scale</div>
         <div className="legend-bar" />
         <div className="legend-ticks">
@@ -716,6 +870,8 @@ export default function MapView({
           </span>
           <span>Dim zone: low rent confidence</span>
         </div>
+          </>
+        )}
         {routes.features.length ? (
           <div className="legend-keys">
             <span>
@@ -762,7 +918,9 @@ export default function MapView({
         <div className="legend-note">
           {placing
             ? "Click the map to place the new pin."
-            : "Click a zone or station to open its details."}
+            : flowMode
+              ? "Hover a line to see its share of trips."
+              : "Click a zone or station to open its details."}
         </div>
       </div>
     </div>
