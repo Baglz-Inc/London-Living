@@ -47,6 +47,7 @@ export function starterState(
     showBoundaries: true,
     showStationDots: true,
     showGroceries: false,
+    strictRent: false,
     largeWalkMin: preset.largeWalkMin ?? null,
     lateWalkMin: preset.lateWalkMin ?? null,
     sortMode: "score",
@@ -189,9 +190,10 @@ export function readState(
     presetId: params.get("preset"),
     view: view === "boroughs" ? "boroughs" : "stations",
     constraintMode: constraint === "km" ? "km" : "minutes",
-    showBoundaries: params.get("bounds") !== "0",
+    showBoundaries: true,
     showStationDots: params.get("dots") !== "0",
-    showGroceries: params.get("groc") === "1",
+    showGroceries: false,
+    strictRent: params.get("strict") === "1",
     largeWalkMin:
       largeRaw && Number.isFinite(Number(largeRaw)) ? Number(largeRaw) : null,
     lateWalkMin: lateRaw && Number.isFinite(Number(lateRaw)) ? Number(lateRaw) : null,
@@ -213,9 +215,8 @@ export function writeState(state: AppState): void {
   params.set("view", state.view);
   params.set("limit", state.constraintMode);
   params.set("sort", state.sortMode);
-  if (!state.showBoundaries) params.set("bounds", "0");
   if (!state.showStationDots) params.set("dots", "0");
-  if (state.showGroceries) params.set("groc", "1");
+  if (state.strictRent) params.set("strict", "1");
   if (state.largeWalkMin != null) params.set("grocLarge", String(state.largeWalkMin));
   if (state.lateWalkMin != null) params.set("grocLate", String(state.lateWalkMin));
   params.set("dim", state.dimension);

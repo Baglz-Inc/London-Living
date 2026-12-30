@@ -2,7 +2,7 @@ import type { HomeSize } from "../city/schema";
 import { haversineKm } from "./geo";
 
 export interface RentListingBundle {
-  schemaVersion: 1;
+  schemaVersion: 1 | 2;
   builtAt: string;
   targetMonth: string;
   radiusKm: number;
@@ -10,8 +10,10 @@ export interface RentListingBundle {
   sizes: HomeSize[];
   precisions: Array<"point" | "postcode" | "outcode">;
   sources: string[];
+  zones?: string[];
   listings: Array<
-    [number, number, number, number, number, number, string, number, number, string]
+    | [number, number, number, number, number, number, string, number, number, string]
+    | [number, number, number, number, number, number, string, number, number, string, number[]]
   >;
   counts: {
     raw: number;
@@ -23,6 +25,7 @@ export interface RentListingBundle {
 }
 
 export interface RentListing {
+  id: string;
   lat: number;
   lon: number;
   homeSize: HomeSize;
@@ -34,6 +37,14 @@ export interface RentListing {
   precision: "point" | "postcode" | "outcode";
   outcode: string;
   perBed: number;
+  zoneIds: string[];
+}
+
+export interface RentSourceInfo {
+  id: string;
+  title: string;
+  url: string;
+  portal: string;
 }
 
 export interface RentMarker {
@@ -43,11 +54,18 @@ export interface RentMarker {
   kind: "exact" | "cluster" | "district" | "postcode";
   label: string;
   count: number;
+  listingIds: string[];
   perBedLow: number;
   perBedHigh: number;
   colour: string;
   title: string;
+  popupHtml: string;
 }
+
+export type RentViewSize = HomeSize | "all";
+
+const SIZE_ORDER: HomeSize[] = ["room", "oneBed", "twoBed", "threeBed", "fourBed"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 function percentile(values: number[], q: number): number | null {
   if (!values.length) return null;
@@ -62,10 +80,11 @@ function percentile(values: number[], q: number): number | null {
 }
 
 export function decodeListings(bundle: RentListingBundle): RentListing[] {
-  return bundle.listings.map((row) => {
+  return bundle.listings.map((row, index) => {
     const homeSize = bundle.sizes[row[2]] ?? "oneBed";
     const beds = bundle.beds[homeSize] || 1;
     return {
+      id: `listing-${index}`,
       lat: row[0],
       lon: row[1],
       homeSize,
@@ -77,8 +96,101 @@ export function decodeListings(bundle: RentListingBundle): RentListing[] {
       precision: bundle.precisions[row[8]] ?? "outcode",
       outcode: row[9],
       perBed: row[4] / beds,
+      zoneIds: (Array.isArray(row[10]) ? row[10] : [])
+        .map((index) => bundle.zones?.[index] ?? "")
+        .filter(Boolean),
     };
   });
+}
+
+export function listingsInRentScope(
+  listings: RentListing[],
+  stationId: string,
+  strict: boolean,
+): RentListing[] {
+  if (!strict) return listings;
+  return listings.filter(
+    (listing) => listing.precision !== "outcode" && listing.zoneIds.includes(stationId),
+  );
+}
+
+export function bedLabel(listing: RentListing): string {
+  if (listing.homeSize === "room") return "Room";
+  if (listing.bedrooms <= 0) return "Studio";
+  if (listing.bedrooms === 1) return "1 bed";
+  return `${listing.bedrooms} bed`;
+}
+
+export function bedPill(listing: RentListing): string {
+  if (listing.homeSize === "room") return "Room";
+  if (listing.bedrooms <= 0) return "Studio";
+  return `${listing.bedrooms}bd`;
+}
+
+export function readableMonth(month: string): string {
+  const match = /^(\d{4})-(\d{2})$/.exec(month);
+  if (!match) return month || "Date unknown";
+  const monthIndex = Number(match[2]) - 1;
+  const name = MONTHS[monthIndex];
+  return name ? `${name} ${match[1]}` : month;
+}
+
+export function sourceLabel(sourceId: string, sources: RentSourceInfo[]): string {
+  const source = sources.find((item) => item.id === sourceId);
+  const short = sourceId.replace(/-\d{4}$/, "");
+  const portal = source?.portal || "Listing site";
+  return `${portal}, via ${short} dataset`;
+}
+
+export function sourceUrl(sourceId: string, sources: RentSourceInfo[]): string | null {
+  return sources.find((item) => item.id === sourceId)?.url ?? null;
+}
+
+export function sourceShort(sourceId: string, sources: RentSourceInfo[]): string {
+  const source = sources.find((item) => item.id === sourceId);
+  const short = sourceId.replace(/-\d{4}$/, "");
+  const portal = (source?.portal || "Listing").split(",")[0].trim();
+  return `${portal} · ${short}`;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function precisionNote(listing: RentListing): string {
+  if (listing.precision === "point") return "";
+  if (listing.precision === "postcode") return "Postcode location, not an exact address.";
+  return `${listing.outcode || "District"} area, not an exact address.`;
+}
+
+function listingCard(listing: RentListing, sources: RentSourceInfo[]): string {
+  const url = sourceUrl(listing.sourceId, sources);
+  const label = escapeHtml(sourceLabel(listing.sourceId, sources));
+  const source = url
+    ? `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer">${label}</a>`
+    : label;
+  const note = precisionNote(listing);
+  return `<article class="rent-popup-card">
+    <p class="rent-popup-price">${money(listing.perBed)} <span>per bed / month</span></p>
+    <p class="rent-popup-beds">${escapeHtml(bedLabel(listing))}</p>
+    <dl>
+      <div><dt>Total per month</dt><dd>${money(listing.rentAdjusted)}</dd></div>
+      <div><dt>Asking price</dt><dd>${money(listing.rent)} · ${escapeHtml(readableMonth(listing.month))}</dd></div>
+      <div><dt>Source</dt><dd>${source}</dd></div>
+    </dl>
+    ${note ? `<p class="rent-popup-note">${escapeHtml(note)}</p>` : ""}
+  </article>`;
+}
+
+export function markerPopup(group: RentListing[], sources: RentSourceInfo[], heading: string): string {
+  if (group.length === 1) return listingCard(group[0], sources);
+  return `<div class="rent-popup-stack"><p class="rent-popup-heading">${escapeHtml(heading)}</p>${group
+    .map((listing) => listingCard(listing, sources))
+    .join("")}</div>`;
 }
 
 export function listingsForStation(
@@ -104,6 +216,38 @@ export function listingsForStation(
     (listing) => listing.rentAdjusted >= low && listing.rentAdjusted <= high,
   );
   return trimmed.length ? trimmed : nearby;
+}
+
+export function listingsForStationView(
+  listings: RentListing[],
+  lon: number,
+  lat: number,
+  view: RentViewSize,
+  radiusKm: number,
+): RentListing[] {
+  if (view !== "all") return listingsForStation(listings, lon, lat, view, radiusKm);
+  return SIZE_ORDER.flatMap((size) => listingsForStation(listings, lon, lat, size, radiusKm));
+}
+
+export function listingCountsForStation(
+  listings: RentListing[],
+  lon: number,
+  lat: number,
+  radiusKm: number,
+): Record<RentViewSize, number> {
+  const counts = {
+    room: 0,
+    oneBed: 0,
+    twoBed: 0,
+    threeBed: 0,
+    fourBed: 0,
+    all: 0,
+  };
+  for (const size of SIZE_ORDER) {
+    counts[size] = listingsForStation(listings, lon, lat, size, radiusKm).length;
+    counts.all += counts[size];
+  }
+  return counts;
 }
 
 export function pricePill(value: number): string {
@@ -133,23 +277,16 @@ function money(value: number): string {
 }
 
 function listingTitle(listing: RentListing): string {
-  const place =
-    listing.precision === "point"
-      ? "Exact location"
-      : listing.precision === "postcode"
-        ? "Postcode location"
-        : `${listing.outcode || "District"} area`;
-  return [
-    `${money(listing.perBed)} per bed`,
-    `${money(listing.rentAdjusted)} adjusted total`,
-    `Asking ${money(listing.rent)}`,
-    listing.month || "Date unknown",
-    listing.sourceId,
-    place,
-  ].join(" · ");
+  return `${money(listing.perBed)} per bed · ${bedLabel(listing)} · ${money(listing.rentAdjusted)} total`;
 }
 
-export function rentMarkers(listings: RentListing[]): RentMarker[] {
+function groupBedPill(group: RentListing[]): string {
+  const labels = [...new Set(group.map((listing) => bedPill(listing)))];
+  if (labels.length === 1) return labels[0];
+  return labels.join("/");
+}
+
+export function rentMarkers(listings: RentListing[], sources: RentSourceInfo[] = []): RentMarker[] {
   if (!listings.length) return [];
   const perBeds = listings.map((listing) => listing.perBed);
   const low = Math.min(...perBeds);
@@ -183,12 +320,18 @@ export function rentMarkers(listings: RentListing[]): RentMarker[] {
       lat: group[0].lat,
       lon: group[0].lon,
       kind: "district",
-      label: `${outcode} area, ${group.length} listing${group.length === 1 ? "" : "s"}`,
+      label: `${outcode} · ${group.length} · ${groupBedPill(group)}`,
       count: group.length,
+      listingIds: group.map((listing) => listing.id),
       perBedLow,
       perBedHigh,
       colour: rentColour(mid, low, high),
-      title: `${outcode} area · ${group.length} listings · ${pricePill(perBedLow)} to ${pricePill(perBedHigh)} per bed · district centroid, not an exact address`,
+      title: `${outcode} area · ${group.length} listings · ${pricePill(perBedLow)} to ${pricePill(perBedHigh)} per bed`,
+      popupHtml: markerPopup(
+        group,
+        sources,
+        `${outcode} area · ${group.length} listing${group.length === 1 ? "" : "s"}`,
+      ),
     });
   }
 
@@ -204,12 +347,14 @@ export function rentMarkers(listings: RentListing[]): RentMarker[] {
         lat: group[0].lat,
         lon: group[0].lon,
         kind: postcode ? "postcode" : "exact",
-        label: pricePill(group[0].perBed),
+        label: `${pricePill(group[0].perBed)} · ${bedPill(group[0])}`,
         count: 1,
+        listingIds: [group[0].id],
         perBedLow,
         perBedHigh,
         colour: rentColour(group[0].perBed, low, high),
         title: listingTitle(group[0]),
+        popupHtml: listingCard(group[0], sources),
       });
       continue;
     }
@@ -218,14 +363,14 @@ export function rentMarkers(listings: RentListing[]): RentMarker[] {
       lat: group[0].lat,
       lon: group[0].lon,
       kind: postcode ? "postcode" : "cluster",
-      label: `${group.length} · ${pricePill(perBedLow)}–${pricePill(perBedHigh)}`,
+      label: `${group.length} · ${pricePill(perBedLow)}–${pricePill(perBedHigh)} · ${groupBedPill(group)}`,
       count: group.length,
+      listingIds: group.map((listing) => listing.id),
       perBedLow,
       perBedHigh,
       colour: rentColour(mid, low, high),
-      title: `${group.length} listings at this point · ${pricePill(perBedLow)} to ${pricePill(perBedHigh)} per bed · ${group
-        .map((listing) => listingTitle(listing))
-        .join(" | ")}`,
+      title: `${group.length} listings at this point · ${pricePill(perBedLow)} to ${pricePill(perBedHigh)} per bed`,
+      popupHtml: markerPopup(group, sources, `${group.length} listings at this point`),
     });
   }
 

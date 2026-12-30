@@ -157,7 +157,9 @@ export interface StationRecord {
     note: string;
   };
   rent: Record<HomeSize, StationRent>;
+  rentStrict?: Record<HomeSize, StationRent>;
   listingsWithin800m?: number;
+  listingsStrict?: number;
 }
 
 export interface StationsBundle {

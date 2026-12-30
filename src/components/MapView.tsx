@@ -35,7 +35,11 @@ interface MapViewProps {
   showBoundaries: boolean;
   showStationDots: boolean;
   showGroceries: boolean;
+  strictRent: boolean;
+  rentLegend: boolean;
   rentMarkers: RentMarker[];
+  hoverRentMarkerId: string | null;
+  selectedRentMarkerId: string | null;
   rentRadius: GeoJSON.FeatureCollection | null;
   overlayFitKey: string;
   selectedStoreId: string | null;
@@ -67,6 +71,8 @@ interface MapViewProps {
   onSelectHub: (id: string | null) => void;
   onSelectStore: (id: string) => void;
   onHoverStore: (id: string | null) => void;
+  onSelectRentMarker: (id: string) => void;
+  onHoverRentMarker: (id: string | null) => void;
 }
 
 const BASE_STYLE = {
@@ -151,7 +157,11 @@ export default function MapView({
   showBoundaries,
   showStationDots,
   showGroceries,
+  strictRent,
+  rentLegend,
   rentMarkers,
+  hoverRentMarkerId,
+  selectedRentMarkerId,
   rentRadius,
   overlayFitKey,
   selectedStoreId,
@@ -183,6 +193,8 @@ export default function MapView({
   onSelectHub,
   onSelectStore,
   onHoverStore,
+  onSelectRentMarker,
+  onHoverRentMarker,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
@@ -190,6 +202,7 @@ export default function MapView({
   const markersRef = useRef<Marker[]>([]);
   const groceryMarkersRef = useRef<Marker[]>([]);
   const rentMarkersRef = useRef<Marker[]>([]);
+  const rentPopupRef = useRef<Popup | null>(null);
   const [ready, setReady] = useState(false);
   const [zoom, setZoom] = useState(city.city.defaultZoom);
   const [bounds, setBounds] = useState<[number, number, number, number] | null>(null);
@@ -207,6 +220,8 @@ export default function MapView({
     onSelectHub,
     onSelectStore,
     onHoverStore,
+    onSelectRentMarker,
+    onHoverRentMarker,
   });
   const flowModeRef = useRef(flowMode);
 
@@ -225,6 +240,8 @@ export default function MapView({
     onSelectHub,
     onSelectStore,
     onHoverStore,
+    onSelectRentMarker,
+    onHoverRentMarker,
   };
 
   const range = useMemo(() => activeScoreRange(scores), [scores]);
@@ -360,6 +377,13 @@ export default function MapView({
       closeButton: false,
       closeOnClick: false,
       offset: 12,
+    });
+    rentPopupRef.current = new Popup({
+      closeButton: true,
+      closeOnClick: true,
+      offset: 22,
+      maxWidth: "280px",
+      className: "rent-popup",
     });
 
     const pickId = (event: MapLayerMouseEvent): string | null => {
@@ -854,6 +878,7 @@ export default function MapView({
       rentMarkersRef.current.forEach((marker) => marker.remove());
       rentMarkersRef.current = [];
       popupRef.current?.remove();
+      rentPopupRef.current?.remove();
       map.remove();
       mapRef.current = null;
     };
@@ -1120,14 +1145,17 @@ export default function MapView({
       const element = document.createElement("button");
       element.type = "button";
       element.className = `rent-pill ${item.kind}`;
+      element.dataset.rentId = item.id;
       element.textContent = item.label;
-      element.title = item.title;
       element.style.background = item.colour;
       element.setAttribute("aria-label", item.title);
       element.addEventListener("click", (event) => {
         event.stopPropagation();
-        popupRef.current?.setLngLat([item.lon, item.lat]).setHTML(item.title).addTo(map);
+        rentPopupRef.current?.setLngLat([item.lon, item.lat]).setHTML(item.popupHtml).addTo(map);
+        callbacks.current.onSelectRentMarker(item.id);
       });
+      element.addEventListener("mouseenter", () => callbacks.current.onHoverRentMarker(item.id));
+      element.addEventListener("mouseleave", () => callbacks.current.onHoverRentMarker(null));
       return new Marker({ element, anchor: "center", offset: [x - point.x, y - point.y] })
         .setLngLat([item.lon, item.lat])
         .addTo(map);
@@ -1137,6 +1165,18 @@ export default function MapView({
       rentMarkersRef.current = [];
     };
   }, [ready, rentMarkers, zoom]);
+
+  useEffect(() => {
+    for (const marker of rentMarkersRef.current) {
+      const element = marker.getElement();
+      const id = element.dataset.rentId;
+      element.classList.toggle("hot", Boolean(id && (id === hoverRentMarkerId || id === selectedRentMarkerId)));
+    }
+  }, [hoverRentMarkerId, rentMarkers, selectedRentMarkerId]);
+
+  useEffect(() => {
+    rentPopupRef.current?.remove();
+  }, [rentMarkers]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1391,11 +1431,15 @@ export default function MapView({
             </span>
           </div>
         ) : null}
-        {rentRadius ? (
+        {rentLegend ? (
           <div className="legend-keys">
             <span>Price pills show rent per bed. Green is cheaper. Red is dearer.</span>
             <span>A dashed pill marks a postcode location. A dashed area mark is a district centroid.</span>
-            <span>The dashed ring is the listing search radius.</span>
+            <span>
+              {strictRent
+                ? "Strict rent keeps listings in this zone and within 800 m."
+                : "The dashed ring is the listing search radius."}
+            </span>
           </div>
         ) : null}
         {dimension === "3d" ? <div className="legend-note">Height = score</div> : null}

@@ -176,6 +176,7 @@ def build_station_rents(
     borough_rents: dict,
     msoa_prices: dict,
     borough_msoa_median: dict,
+    within_label: str = "within 800 m",
 ) -> tuple[dict, int]:
     nearby = [
         listing
@@ -239,11 +240,11 @@ def build_station_rents(
         label = None
         if source == "listings-blended":
             label = (
-                f"Blended rent from {count} time-adjusted listings within 800 m "
+                f"Blended rent from {count} time-adjusted listings {within_label} "
                 f"and the {baseline_source} baseline."
             )
         elif source == "listings-800m":
-            label = f"Median asking rent from {count} time-adjusted listings within 800 m."
+            label = f"Median asking rent from {count} time-adjusted listings {within_label}."
         elif source == "ons-postcode-district":
             label = f"ONS median rent for postcode district {station.get('postcodeDistrict')}."
         elif source == "msoa-scaled-borough":

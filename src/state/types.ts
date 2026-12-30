@@ -49,6 +49,7 @@ export interface AppState {
   showBoundaries: boolean;
   showStationDots: boolean;
   showGroceries: boolean;
+  strictRent: boolean;
   largeWalkMin: number | null;
   lateWalkMin: number | null;
   sortMode: SortMode;

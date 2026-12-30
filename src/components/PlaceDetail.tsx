@@ -18,6 +18,17 @@ import {
   type NearbyStore,
 } from "../scoring/grocery";
 import { groceryBrand } from "../scoring/groceryBrand";
+import {
+  bedLabel,
+  readableMonth,
+  sourceLabel,
+  sourceShort,
+  sourceUrl,
+  type RentListing,
+  type RentMarker,
+  type RentSourceInfo,
+  type RentViewSize,
+} from "../scoring/rentListings";
 import type { AreaScore } from "../scoring/score";
 import {
   barPosition,
@@ -37,6 +48,7 @@ import {
 
 type DetailTab = "routes" | "groceries" | "score" | "rent";
 type StoreSort = "walk" | "close" | "name" | "size";
+type RentSortKey = "beds" | "perBed" | "total" | "listed" | "source" | "distance";
 
 function money(value: number | null | undefined): string {
   if (value == null) return "Not published";
@@ -95,7 +107,18 @@ export default function PlaceDetail({
   stations,
   groceryBuiltAt,
   groceryStores,
-  rentMapCount,
+  rentView,
+  strictRent,
+  rentCounts,
+  rentListings,
+  rentSources,
+  rentReady,
+  rentMarkers,
+  selectedRentMarkerId,
+  hoverRentMarkerId,
+  onRentView,
+  onSelectRentMarker,
+  onHoverRentMarker,
   compareIds,
   tab,
   selectedStoreId,
@@ -126,7 +149,18 @@ export default function PlaceDetail({
   stations: StationRecord[];
   groceryBuiltAt: string;
   groceryStores: GroceryStore[];
-  rentMapCount: number | null;
+  rentView: RentViewSize;
+  strictRent: boolean;
+  rentCounts: Record<RentViewSize, number>;
+  rentListings: RentListing[];
+  rentSources: RentSourceInfo[];
+  rentReady: boolean;
+  rentMarkers: RentMarker[];
+  selectedRentMarkerId: string | null;
+  hoverRentMarkerId: string | null;
+  onRentView: (view: RentViewSize) => void;
+  onSelectRentMarker: (id: string | null) => void;
+  onHoverRentMarker: (id: string | null) => void;
   compareIds: string[];
   tab: DetailTab;
   selectedStoreId: string | null;
@@ -146,7 +180,61 @@ export default function PlaceDetail({
   onHoverStation: (id: string | null) => void;
 }) {
   const [openJourney, setOpenJourney] = useState<string | null>(null);
-  const rent = row.station?.rent[flatSize];
+  const [rentSort, setRentSort] = useState<{ key: RentSortKey; dir: 1 | -1 }>({
+    key: "perBed",
+    dir: 1,
+  });
+  const rentRowRefs = useRef(new Map<string, HTMLTableRowElement>());
+  const rent = row.station?.rent[rentView === "all" ? flatSize : rentView];
+  const rentOrigin = row.station
+    ? { lon: row.station.lon, lat: row.station.lat }
+    : { lon: row.area.centroid[0], lat: row.area.centroid[1] };
+  const sortedRentListings = useMemo(() => {
+    const rows = rentListings.map((listing) => ({
+      listing,
+      distanceM: haversineKm(rentOrigin.lon, rentOrigin.lat, listing.lon, listing.lat) * 1000,
+      source: sourceLabel(listing.sourceId, rentSources),
+    }));
+    rows.sort((a, b) => {
+      const dir = rentSort.dir;
+      if (rentSort.key === "beds") {
+        const bedValue = (listing: RentListing) =>
+          listing.homeSize === "room" ? -1 : listing.bedrooms;
+        return (bedValue(a.listing) - bedValue(b.listing)) * dir;
+      }
+      if (rentSort.key === "perBed") return (a.listing.perBed - b.listing.perBed) * dir;
+      if (rentSort.key === "total") return (a.listing.rentAdjusted - b.listing.rentAdjusted) * dir;
+      if (rentSort.key === "listed") return a.listing.month.localeCompare(b.listing.month) * dir;
+      if (rentSort.key === "source") return a.source.localeCompare(b.source) * dir;
+      return (a.distanceM - b.distanceM) * dir;
+    });
+    return rows;
+  }, [rentListings, rentOrigin.lat, rentOrigin.lon, rentSort, rentSources]);
+
+  const rentSummary = useMemo(() => {
+    if (!rentListings.length) return null;
+    const perBeds = rentListings.map((listing) => listing.perBed).sort((a, b) => a - b);
+    const totals = rentListings.map((listing) => listing.rentAdjusted).sort((a, b) => a - b);
+    const mid = (values: number[]) => {
+      const middle = Math.floor(values.length / 2);
+      return values.length % 2 ? values[middle] : (values[middle - 1] + values[middle]) / 2;
+    };
+    return {
+      typicalPerBed: mid(perBeds),
+      low: perBeds[0],
+      high: perBeds[perBeds.length - 1],
+      typicalTotal: mid(totals),
+      count: rentListings.length,
+    };
+  }, [rentListings]);
+
+  useEffect(() => {
+    if (!selectedRentMarkerId) return;
+    const marker = rentMarkers.find((item) => item.id === selectedRentMarkerId);
+    const listingId = marker?.listingIds[0];
+    if (!listingId) return;
+    rentRowRefs.current.get(listingId)?.scrollIntoView({ block: "nearest" });
+  }, [rentMarkers, selectedRentMarkerId]);
   const [storeSort, setStoreSort] = useState<StoreSort>("walk");
   const [nowTick, setNowTick] = useState(() => Date.now());
   const storeRowRefs = useRef(new Map<string, HTMLDivElement>());
@@ -542,50 +630,165 @@ export default function PlaceDetail({
               </ul>
             </>
           )}
-          <p>{BEDROOM_RULES[flatSize]}</p>
-          <div className="facts">
+          {row.station ? (
+            <>
+              {strictRent ? <p className="muted">Counts are in this zone.</p> : null}
+              <div className="rent-switch" role="tablist" aria-label="Listing size">
+                {(
+                  [
+                    ["room", "Room"],
+                    ["oneBed", "1"],
+                    ["twoBed", "2"],
+                    ["threeBed", "3"],
+                    ["fourBed", "4+"],
+                    ["all", "All"],
+                  ] as Array<[RentViewSize, string]>
+                ).map(([id, label]) => {
+                  const count = rentCounts[id];
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      role="tab"
+                      aria-selected={rentView === id}
+                      className={rentView === id ? "active" : ""}
+                      disabled={!rentReady || count === 0}
+                      onClick={() => onRentView(id)}
+                    >
+                      {label}
+                      <span>{rentReady ? count : "…"}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {!rentReady ? <p className="muted">Loading listings.</p> : null}
+              {rentReady && rentListings.length === 0 ? (
+                <p className="muted">
+                  {strictRent
+                    ? "No listings for this size in this zone."
+                    : "No listings for this size within 800 m."}
+                </p>
+              ) : null}
+              {rentSummary ? (
+                <div className="rent-summary">
+                  <div>
+                    <span>Typical per bed</span>
+                    <strong>{money(rentSummary.typicalPerBed)}</strong>
+                  </div>
+                  <div>
+                    <span>Range</span>
+                    <strong>
+                      {money(rentSummary.low)} to {money(rentSummary.high)}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>Typical total</span>
+                    <strong>{money(rentSummary.typicalTotal)}</strong>
+                  </div>
+                  <div>
+                    <span>{strictRent ? "Listings in this zone" : "Listings"}</span>
+                    <strong>{rentSummary.count}</strong>
+                  </div>
+                  <div>
+                    <span>Confidence</span>
+                    <strong>
+                      {rentView === "all" ? "Mixed sizes" : (row.station.rent[rentView].confidence ?? "Low")}
+                    </strong>
+                  </div>
+                </div>
+              ) : null}
+              {sortedRentListings.length ? (
+                <div className="rent-table-wrap">
+                  <table className="rent-table">
+                    <thead>
+                      <tr>
+                        {(
+                          [
+                            ["beds", "Beds"],
+                            ["perBed", "£/bed"],
+                            ["total", "Total"],
+                            ["listed", "Listed"],
+                            ["source", "Source"],
+                            ["distance", "Distance"],
+                          ] as Array<[RentSortKey, string]>
+                        ).map(([key, label]) => (
+                          <th key={key}>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setRentSort((current) =>
+                                  current.key === key
+                                    ? { key, dir: current.dir === 1 ? -1 : 1 }
+                                    : { key, dir: 1 },
+                                )
+                              }
+                            >
+                              {label}
+                              {rentSort.key === key ? (rentSort.dir === 1 ? " ↑" : " ↓") : ""}
+                            </button>
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sortedRentListings.map(({ listing, distanceM, source }) => {
+                        const marker = rentMarkers.find((item) => item.listingIds.includes(listing.id));
+                        const active =
+                          marker != null &&
+                          (marker.id === selectedRentMarkerId || marker.id === hoverRentMarkerId);
+                        const url = sourceUrl(listing.sourceId, rentSources);
+                        return (
+                          <tr
+                            key={listing.id}
+                            className={active ? "active" : ""}
+                            ref={(node) => {
+                              if (node) rentRowRefs.current.set(listing.id, node);
+                              else rentRowRefs.current.delete(listing.id);
+                            }}
+                            onMouseEnter={() => onHoverRentMarker(marker?.id ?? null)}
+                            onMouseLeave={() => onHoverRentMarker(null)}
+                            onClick={() => onSelectRentMarker(marker?.id ?? null)}
+                          >
+                            <td>{bedLabel(listing)}</td>
+                            <td>{money(listing.perBed)}</td>
+                            <td>{money(listing.rentAdjusted)}</td>
+                            <td>{readableMonth(listing.month)}</td>
+                            <td>
+                              {url ? (
+                                <a href={url} target="_blank" rel="noreferrer" title={source}>
+                                  {sourceShort(listing.sourceId, rentSources)}
+                                </a>
+                              ) : (
+                                sourceShort(listing.sourceId, rentSources)
+                              )}
+                            </td>
+                            <td>{Math.round(distanceM)} m</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <p className="muted">
+              {HOME_LABELS[flatSize]} · {rentRangeLabel(row)}
+            </p>
+          )}
+          <div className="facts rent-secondary">
             <div className="fact">
-              <span className="muted">{HOME_LABELS[flatSize]} · £/bed/mo</span>
+              <span className="muted">Score rent</span>
               <strong>{rentRangeLabel(row)}</strong>
-            </div>
-            <div className="fact">
-              <span className="muted">Listing count within 800 m</span>
-              <strong>{rent?.listingCount ?? 0}</strong>
-            </div>
-            <div className="fact">
-              <span className="muted">Listings on the map</span>
-              <strong>
-                {row.kind !== "station" ? "Station only" : rentMapCount == null ? "Loading" : rentMapCount}
-              </strong>
-            </div>
-            <div className="fact">
-              <span className="muted">Listing median</span>
-              <strong>{money(rent?.listingMedian)}</strong>
             </div>
             <div className="fact">
               <span className="muted">ONS district median</span>
               <strong>
                 {money(rent?.districtMedian)}
                 {rent?.districtMedian != null
-                  ? ` · ${money(rent.districtMedian / HOME_BEDS[flatSize])}/bed`
+                  ? ` · ${money(rent.districtMedian / HOME_BEDS[rentView === "all" ? flatSize : rentView])}/bed`
                   : ""}
               </strong>
-            </div>
-            <div className="fact">
-              <span className="muted">£/bed IQR</span>
-              <strong>
-                {rent?.perBedQ1 != null && rent?.perBedQ3 != null
-                  ? `${money(rent.perBedQ1)} to ${money(rent.perBedQ3)}`
-                  : "Needs 4 listings"}
-              </strong>
-            </div>
-            <div className="fact">
-              <span className="muted">Total monthly rent</span>
-              <strong>{money(row.rentMonthly)}</strong>
-            </div>
-            <div className="fact">
-              <span className="muted">Rent confidence</span>
-              <strong>{row.rentConfidence ?? "Borough median"}</strong>
             </div>
             <div className="fact">
               <span className="muted">ONS borough median</span>
@@ -614,36 +817,39 @@ export default function PlaceDetail({
               </strong>
             </div>
           </div>
-          <p className="muted">{row.rentLabel}</p>
-          {rent && (
+          <details className="rent-method">
+            <summary>How the rent figure is calculated</summary>
+            <p>{BEDROOM_RULES[flatSize]}</p>
+            <p className="muted">{row.rentLabel}</p>
+            {rent && rentView !== "all" ? (
+              <p className="muted">
+                Blend weight on listings: {rent.blendWeight == null ? "none" : rent.blendWeight}.
+                Baseline monthly rent: {money(rent.baselineMonthly)}. Date range:{" "}
+                {rent.dateFrom ?? "none"} to {rent.dateTo ?? "none"}. Postcode district:{" "}
+                {row.station?.postcodeDistrict ?? "not found"}.
+              </p>
+            ) : null}
             <p className="muted">
-              Blend weight on listings: {rent.blendWeight == null ? "none" : rent.blendWeight}.
-              Baseline monthly rent: {money(rent.baselineMonthly)}. Date range:{" "}
-              {rent.dateFrom ?? "none"} to {rent.dateTo ?? "none"}. Sources:{" "}
-              {(rent.listingSources ?? []).join(", ") || "none"}. Postcode district:{" "}
-              {row.station?.postcodeDistrict ?? "not found"}.
+              Asking rents sit above the ONS district median, because ONS includes existing
+              tenancies and the listings are current asking prices. The blend therefore gives
+              the ONS baseline more weight.
             </p>
-          )}
-          <p className="muted">
-            Asking rents sit above the ONS district median, because ONS includes existing
-            tenancies and the listings are current asking prices. The blend therefore gives
-            the ONS baseline more weight.
-          </p>
-          {row.station && (
-            <p className="muted">
-              {row.station.crime.note} Period: {row.station.crime.period}. Safety grain:{" "}
-              {row.station.crime.granularity}.
-            </p>
-          )}
-          {row.area.wellbeing.note ? <p className="muted">{row.area.wellbeing.note}</p> : null}
-          <ul className="source-mini">
-            {sources.map((source) => (
-              <li key={source.id}>
-                {source.title} · {source.vintage}
-              </li>
-            ))}
-          </ul>
-          <p className="muted">Grocery file date: {groceryBuiltAt}.</p>
+            {row.station ? (
+              <p className="muted">
+                {row.station.crime.note} Period: {row.station.crime.period}. Safety grain:{" "}
+                {row.station.crime.granularity}.
+              </p>
+            ) : null}
+            {row.area.wellbeing.note ? <p className="muted">{row.area.wellbeing.note}</p> : null}
+            <ul className="source-mini">
+              {sources.map((source) => (
+                <li key={source.id}>
+                  {source.title} · {source.vintage}
+                </li>
+              ))}
+            </ul>
+            <p className="muted">Grocery file date: {groceryBuiltAt}.</p>
+          </details>
         </section>
       )}
 

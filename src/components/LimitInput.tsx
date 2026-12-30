@@ -27,12 +27,17 @@ export default function LimitInput({
 
   const apply = () => {
     if (draft.trim() === "") {
+      if (value == null) return;
       onApply(null);
       return;
     }
     const parsed = Number(draft);
     if (!Number.isFinite(parsed)) {
       setDraft(committed);
+      return;
+    }
+    if (parsed === value) {
+      if (draft !== committed) setDraft(committed);
       return;
     }
     onApply(parsed);
@@ -62,20 +67,6 @@ export default function LimitInput({
         }}
       />
       {suffix ? <span className="limit-suffix">{suffix}</span> : null}
-      {pending ? (
-        <>
-          <button
-            className="limit-apply"
-            type="button"
-            aria-label="Apply limit"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={apply}
-          >
-            ✓
-          </button>
-          <span className="limit-hint">Press Enter</span>
-        </>
-      ) : null}
     </span>
   );
 }

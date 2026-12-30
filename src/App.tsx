@@ -30,11 +30,15 @@ import { clearlyOverLimit } from "./scoring/visibleModes";
 import { summariseGroceries, type GrocerySummary } from "./scoring/grocery";
 import {
   decodeListings,
-  listingsForStation,
+  listingCountsForStation,
+  listingsForStationView,
+  listingsInRentScope,
   radiusPolygon,
   rentMarkers,
   type RentListing,
   type RentListingBundle,
+  type RentSourceInfo,
+  type RentViewSize,
 } from "./scoring/rentListings";
 import { derivedFactorWeights, moveItem, rocPercent } from "./scoring/priority";
 import { applyScoreLimits, scoreAreas, scoreStations, type AreaScore } from "./scoring/score";
@@ -85,6 +89,10 @@ export default function App() {
   const [rentListings, setRentListings] = useState<RentListing[] | null>(null);
   const [rentRadiusKm, setRentRadiusKm] = useState(0.8);
   const [rentListingError, setRentListingError] = useState<string | null>(null);
+  const [rentSources, setRentSources] = useState<RentSourceInfo[]>([]);
+  const [rentView, setRentView] = useState<RentViewSize>("threeBed");
+  const [selectedRentMarkerId, setSelectedRentMarkerId] = useState<string | null>(null);
+  const [hoverRentMarkerId, setHoverRentMarkerId] = useState<string | null>(null);
   const [selectedStoreId, setSelectedStoreId] = useState<string | null>(null);
   const [hoverStoreId, setHoverStoreId] = useState<string | null>(null);
   const [routePoiId, setRoutePoiId] = useState("all");
@@ -249,12 +257,20 @@ export default function App() {
     [scoredPois, poiSearchById],
   );
 
+  const scoredStations = useMemo(() => {
+    if (!stationsBundle) return [];
+    if (!state?.strictRent) return stationsBundle.stations;
+    return stationsBundle.stations.map((station) =>
+      station.rentStrict ? { ...station, rent: station.rentStrict } : station,
+    );
+  }, [stationsBundle, state?.strictRent]);
+
   const stationBase = useMemo(() => {
     if (!city || !state || !stationsBundle || !graph || !graphData || !weights) {
       return [];
     }
     return scoreStations(
-      stationsBundle.stations,
+      scoredStations,
       city.areas,
       scoredPois,
       weights,
@@ -269,7 +285,7 @@ export default function App() {
       { largeWalkMin: null, lateWalkMin: null },
       poiSearches,
     );
-  }, [city, stationsBundle, graph, graphData, weights, groceryById, poiTravelKey, enabledPoiKey, state?.flatSize, scoredPois, poiSearches]);
+  }, [city, stationsBundle, scoredStations, graph, graphData, weights, groceryById, poiTravelKey, enabledPoiKey, state?.flatSize, scoredPois, poiSearches]);
 
   const stationScores = useMemo(() => {
     if (!state) return [];
@@ -346,7 +362,10 @@ export default function App() {
   useEffect(() => {
     setSelectedStoreId(null);
     setHoverStoreId(null);
-  }, [state?.selectedId]);
+    setSelectedRentMarkerId(null);
+    setHoverRentMarkerId(null);
+    if (state?.flatSize) setRentView(state.flatSize);
+  }, [state?.selectedId, state?.flatSize]);
 
   useEffect(() => {
     if (detailTab !== "rent" || rentListings || rentListingError) return;
@@ -371,26 +390,52 @@ export default function App() {
     };
   }, [detailTab, rentListings, rentListingError]);
 
-  const stationRentListings = useMemo(() => {
-    if (!rentOverlay || !selected?.station || !rentListings || !state) return [];
-    return listingsForStation(
-      rentListings,
+  useEffect(() => {
+    if (detailTab !== "rent" || rentSources.length) return;
+    let cancelled = false;
+    fetch("/data/london/rent-sources.json")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((payload: { sources?: RentSourceInfo[] } | null) => {
+        if (!cancelled && payload?.sources) setRentSources(payload.sources);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [detailTab, rentSources.length]);
+
+  const stationRentCounts = useMemo(() => {
+    if (!selected?.station || !rentListings) {
+      return { room: 0, oneBed: 0, twoBed: 0, threeBed: 0, fourBed: 0, all: 0 };
+    }
+    return listingCountsForStation(
+      listingsInRentScope(rentListings, selected.station.id, Boolean(state?.strictRent)),
       selected.station.lon,
       selected.station.lat,
-      state.flatSize,
       rentRadiusKm,
     );
-  }, [rentListings, rentOverlay, rentRadiusKm, selected, state]);
+  }, [rentListings, rentRadiusKm, selected, state?.strictRent]);
+
+  const stationRentListings = useMemo(() => {
+    if (!rentOverlay || !selected?.station || !rentListings) return [];
+    return listingsForStationView(
+      listingsInRentScope(rentListings, selected.station.id, Boolean(state?.strictRent)),
+      selected.station.lon,
+      selected.station.lat,
+      rentView,
+      rentRadiusKm,
+    );
+  }, [rentListings, rentOverlay, rentRadiusKm, rentView, selected, state?.strictRent]);
 
   const stationRentMarkers = useMemo(
-    () => (rentOverlay ? rentMarkers(stationRentListings) : []),
-    [rentOverlay, stationRentListings],
+    () => (rentOverlay ? rentMarkers(stationRentListings, rentSources) : []),
+    [rentOverlay, rentSources, stationRentListings],
   );
 
   const stationRentRadius = useMemo(() => {
-    if (!rentOverlay || !selected?.station) return null;
+    if (!rentOverlay || !selected?.station || state?.strictRent) return null;
     return radiusPolygon(selected.station.lon, selected.station.lat, rentRadiusKm);
-  }, [rentOverlay, rentRadiusKm, selected]);
+  }, [rentOverlay, rentRadiusKm, selected, state?.strictRent]);
   const compareRows = scores.filter((row) => state?.compareIds.includes(row.id));
 
   const focusSignature = state
@@ -435,6 +480,7 @@ export default function App() {
   const topologyDataVersion = [
     stationsBundle?.schemaVersion ?? "",
     stationsBundle?.builtAt ?? "",
+    state?.strictRent ? "strict" : "open",
     graphData?.schemaVersion ?? "",
     graphData?.builtAt ?? "",
     busGraph?.schemaVersion ?? "",
@@ -1053,13 +1099,17 @@ export default function App() {
               hoverId={hoverId}
               placing={placing}
               view={state.view}
-              showBoundaries={state.showBoundaries}
+              showBoundaries
               showStationDots={state.showStationDots}
               showGroceries={groceryOverlay}
+              strictRent={Boolean(state.strictRent)}
+              rentLegend={rentOverlay}
               rentMarkers={stationRentMarkers}
+              hoverRentMarkerId={hoverRentMarkerId}
+              selectedRentMarkerId={selectedRentMarkerId}
               rentRadius={stationRentRadius}
               overlayFitKey={
-                groceryOverlay ? `grocery:${selected?.id ?? ""}` : rentOverlay ? `rent:${selected?.id ?? ""}:${state.flatSize}` : ""
+                groceryOverlay ? `grocery:${selected?.id ?? ""}` : rentOverlay ? `rent:${selected?.id ?? ""}:${rentView}:${state.strictRent ? "strict" : "open"}` : ""
               }
               selectedStoreId={selectedStoreId}
               hoverStoreId={hoverStoreId}
@@ -1068,6 +1118,8 @@ export default function App() {
                 setSelectedStoreId(id);
               }}
               onHoverStore={setHoverStoreId}
+              onSelectRentMarker={setSelectedRentMarkerId}
+              onHoverRentMarker={setHoverRentMarkerId}
               dimension={state.dimension}
               focusMode={focusMode}
               focusNonce={focusNonce}
@@ -1165,16 +1217,6 @@ export default function App() {
             >
               All London
             </button>
-            <label className="toggle">
-              <input
-                type="checkbox"
-                checked={state.showBoundaries}
-                onChange={(event) =>
-                  update({ showBoundaries: event.target.checked, presetId: state.presetId })
-                }
-              />
-              Borough lines
-            </label>
             {state.view === "stations" && (
               <label className="toggle">
                 <input
@@ -1187,15 +1229,18 @@ export default function App() {
                 Station dots
               </label>
             )}
-            <label className="toggle">
+            <label
+              className="toggle"
+              title="Use only listings inside this station zone and within 800 m. District-only listings stay out."
+            >
               <input
                 type="checkbox"
-                checked={state.showGroceries}
+                checked={state.strictRent}
                 onChange={(event) =>
-                  update({ showGroceries: event.target.checked, presetId: state.presetId })
+                  update({ strictRent: event.target.checked, presetId: state.presetId })
                 }
               />
-              Grocery stores
+              Strict rent
             </label>
           </div>
         </section>
@@ -1217,15 +1262,22 @@ export default function App() {
               stations={stationsBundle.stations}
               groceryBuiltAt={groceries.builtAt}
               groceryStores={groceries.stores}
-              rentMapCount={
-                detailTab !== "rent" || !selected.station
-                  ? null
-                  : rentListingError
-                    ? 0
-                    : rentListings
-                      ? stationRentListings.length
-                      : null
-              }
+              rentView={rentView}
+              strictRent={Boolean(state.strictRent)}
+              rentCounts={stationRentCounts}
+              rentListings={stationRentListings}
+              rentSources={rentSources}
+              rentReady={Boolean(rentListings) || Boolean(rentListingError)}
+              rentMarkers={stationRentMarkers}
+              selectedRentMarkerId={selectedRentMarkerId}
+              hoverRentMarkerId={hoverRentMarkerId}
+              onRentView={(view) => {
+                setRentView(view);
+                setSelectedRentMarkerId(null);
+                setHoverRentMarkerId(null);
+              }}
+              onSelectRentMarker={setSelectedRentMarkerId}
+              onHoverRentMarker={setHoverRentMarkerId}
               selectedStoreId={selectedStoreId}
               hoverStoreId={hoverStoreId}
               onSelectStore={setSelectedStoreId}
