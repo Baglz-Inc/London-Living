@@ -888,14 +888,19 @@ select {
 
 .detail-tabs.sidebar-tabs {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+  flex-wrap: nowrap;
+  justify-content: space-between;
+  gap: 3px;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .detail-tabs.sidebar-tabs button {
+  flex: 1 0 auto;
   width: auto;
-  padding: 3px 8px;
+  padding: 4px 6px;
   font-size: 12px;
+  white-space: nowrap;
 }
 
 .detail-tabs button,
@@ -1146,4 +1151,64 @@ select {
     align-items: start;
     flex-direction: column;
   }
+}
+
+.top-actions {
+  flex-wrap: nowrap;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.info-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: white;
+  color: var(--brick);
+  cursor: pointer;
+}
+
+.info-button:hover {
+  background: var(--paper);
+}
+
+.about-dialog {
+  width: min(640px, calc(100vw - 32px));
+  max-height: 80vh;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 20px 60px rgba(16, 38, 44, 0.3);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow: auto;
+}
+
+.about-dialog::backdrop {
+  background: rgba(16, 38, 44, 0.45);
+}
+
+.about-body {
+  padding: 20px 24px;
+}
+
+.about-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.about-head h2 {
+  margin: 0;
+  font-size: 20px;
+  color: var(--ink);
+}
+
+.about-body li {
+  margin-bottom: 6px;
 }

@@ -13,6 +13,7 @@ import type { BoroughGeometry, CityBundle, StationRecord } from "../city/schema"
 import { activeScoreRange, formatScore, scoreColour, scoreHeight } from "../scoring/colour";
 import { CLOSE_COLOURS, closeBand, todayHours } from "../scoring/grocery";
 import { haversineKm } from "../scoring/geo";
+import { buildRims } from "../scoring/rims";
 import type { AreaScore } from "../scoring/score";
 import { buildVoronoiZones, nearestOpenStation, paintZones } from "../scoring/zones";
 import type { DimensionMode, Poi, ViewMode } from "../state/types";
@@ -236,7 +237,7 @@ export default function MapView({
             score,
             excluded,
             color: scoreColour(score, excluded, range),
-            height: scoreHeight(score, excluded),
+            height: scoreHeight(score, excluded, range),
             active: feature.properties.id === selectedId,
           },
           geometry: feature.geometry,
@@ -244,6 +245,16 @@ export default function MapView({
       }),
     };
   }, [geometry, scoreById, range, view, selectedId]);
+
+  const rimData = useMemo<GeoJSON.FeatureCollection>(() => {
+    if (dimension === "2d") return emptyCollection();
+    if (view === "boroughs") return buildRims(boroughData, 60);
+    const painted = paintZones(voronoi, scoreById, range, selectedId, null);
+    const shown = selectedId
+      ? painted.features.filter((feature) => feature.properties.id === selectedId)
+      : painted.features;
+    return buildRims({ type: "FeatureCollection", features: shown } as unknown as GeoJSON.FeatureCollection, 35);
+  }, [dimension, view, boroughData, voronoi, scoreById, range, selectedId]);
 
   const stationData = useMemo<GeoJSON.FeatureCollection>(() => {
     return {
@@ -447,6 +458,20 @@ export default function MapView({
         paint: {
           "line-color": ["case", ["get", "active"], "#163038", "#f8fafc"],
           "line-width": ["case", ["get", "active"], 2.2, 1],
+        },
+      });
+      map.addSource("rims", { type: "geojson", data: emptyCollection() });
+      map.addLayer({
+        id: "rims",
+        type: "fill-extrusion",
+        source: "rims",
+        layout: { visibility: "none" },
+        paint: {
+          "fill-extrusion-color": ["get", "color"],
+          "fill-extrusion-base": ["get", "base"],
+          "fill-extrusion-height": ["get", "top"],
+          "fill-extrusion-opacity": 1,
+          "fill-extrusion-vertical-gradient": false,
         },
       });
       map.addLayer({
@@ -776,7 +801,7 @@ export default function MapView({
         popupRef.current
           .setLngLat(event.lngLat)
           .setHTML(
-            `<strong>${props.name}</strong><br/>${Math.round(Number(props.throughShare ?? 0) * 100)}% of trips<br/>+${Number(props.extraMinutes ?? 0).toFixed(1)} min if closed`,
+            `<strong>${props.name}</strong><br/>${Math.round(Number(props.throughShare ?? 0) * 100)}% of trips change here<br/>+${Number(props.extraMinutes ?? 0).toFixed(1)} min if you can't change here`,
           )
           .addTo(map);
       });
@@ -837,14 +862,23 @@ export default function MapView({
     const flat = dimension === "2d";
     setVisible(map, "borough-fill", view === "boroughs" && flat);
     setVisible(map, "borough-extrusion", view === "boroughs" && !flat);
+    const solid = !flat && !flowMode;
+    setSource(map, "rims", rimData);
+    setVisible(map, "rims", solid);
+    // Flat lines ignore depth, so keep them under the blocks in 3D.
+    if (map.getLayer("borough-line") && map.getLayer("borough-extrusion")) {
+      map.moveLayer("borough-line", solid ? "borough-extrusion" : "zone-fill");
+    }
     setVisible(
       map,
       "borough-line",
-      (showBoundaries || view === "boroughs") && (!selectedId || view === "boroughs"),
+      (showBoundaries || view === "boroughs") &&
+        (!selectedId || view === "boroughs") &&
+        !(solid && view === "boroughs"),
     );
     setVisible(map, "zone-fill", stationsView && flat);
     setVisible(map, "zone-extrusion", stationsView && !flat && !flowMode);
-    setVisible(map, "zone-line", stationsView);
+    setVisible(map, "zone-line", stationsView && !solid);
     setVisible(map, "station-dots", stationsView && showStationDots && flat && !flowMode);
     setVisible(map, "base", !flowMode);
     setVisible(map, "labels", !flowMode);
@@ -943,6 +977,7 @@ export default function MapView({
     setVisible(map, "route-labels", routes.features.length > 0);
     setVisible(map, "route-changes", routeChanges.features.length > 0);
   }, [
+    rimData,
     boroughData,
     paintedZones,
     stationData,

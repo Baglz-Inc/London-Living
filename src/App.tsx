@@ -81,8 +81,9 @@ export default function App() {
   const tabScroll = useRef<Record<string, number>>({});
   const hadSelection = useRef(false);
   const [sidebarTab, setSidebarTab] = useState<
-    "candidates" | "places" | "priorities" | "rent" | "lines" | "presets" | "about"
+    "candidates" | "places" | "priorities" | "rent" | "lines" | "presets"
   >("candidates");
+  const aboutRef = useRef<HTMLDialogElement | null>(null);
   const [flowScope, setFlowScope] = useState<"candidates" | "all">("candidates");
   const [flowWeightScore, setFlowWeightScore] = useState(false);
   const [flowPoiId, setFlowPoiId] = useState<string | null>(null);
@@ -561,7 +562,7 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || !state?.selectedId) return;
+      if (event.key !== "Escape" || !state?.selectedId || aboutRef.current?.open) return;
       setState((current) => (current ? { ...current, selectedId: null } : current));
     };
     window.addEventListener("keydown", onKey);
@@ -814,6 +815,19 @@ export default function App() {
           >
             {copied ? "Link copied" : "Copy share link"}
           </button>
+          <button
+            className="info-button"
+            type="button"
+            aria-label="About the data and method"
+            title="About the data and method"
+            onClick={() => aboutRef.current?.showModal()}
+          >
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10" />
+              <path d="M12 11v6" />
+              <path d="M12 7h.01" />
+            </svg>
+          </button>
         </div>
       </header>
 
@@ -1000,9 +1014,8 @@ export default function App() {
                 ["places", "Places"],
                 ["priorities", "Priorities"],
                 ["rent", "Rent"],
-                ["lines", "Lines"],
+                ["lines", "Topology"],
                 ["presets", "Presets"],
-                ["about", "About/Data"],
               ] as Array<[typeof sidebarTab, string]>
             ).map(([id, label]) => (
               <button
@@ -1540,7 +1553,7 @@ export default function App() {
 
           {sidebarTab === "lines" && (
           <section className="card">
-            <h2>Lines</h2>
+            <h2>Network topology</h2>
             <p className="hint">Fastest transit paths from each station to the pins. Colour shows how much each edge is used.</p>
             <div className="segmented" role="group" aria-label="Station scope">
               <button
@@ -1616,7 +1629,10 @@ export default function App() {
               ))}
             </div>
             <h3>Key hubs</h3>
-            {hubsLoading ? <p className="hint">Checking which stations the trips depend on.</p> : null}
+            {hubsLoading ? <p className="hint">Checking which stations the trips change at.</p> : null}
+            {!hubsLoading && keyHubs.length === 0 ? (
+              <p className="hint">No trip changes in this view.</p>
+            ) : null}
             {highlightLine ? (
               <div className="hub-dependents">
                 <h3>Stations that use this line</h3>
@@ -1673,9 +1689,9 @@ export default function App() {
                       <span>
                         {hub.lineNames.join(", ") || "No listed lines"}
                         {" · "}
-                        {Math.round(hub.throughShare * 100)}% of trips
+                        {Math.round(hub.throughShare * 100)}% of trips change here
                         {" · "}
-                        +{hub.extraMinutes < 10 ? hub.extraMinutes.toFixed(1) : Math.round(hub.extraMinutes)} min if closed
+                        +{hub.extraMinutes < 10 ? hub.extraMinutes.toFixed(1) : Math.round(hub.extraMinutes)} min if you can't change here
                         {hub.disconnectedShare > 0
                           ? ` · ${Math.round(hub.disconnectedShare * 100)}% lose a route`
                           : ""}
@@ -1754,16 +1770,33 @@ export default function App() {
           </section>
           )}
 
-          {sidebarTab === "about" && (
-          <section className="card sources">
-            <h2>Sources and method</h2>
+          </div>
+          </>
+          )}
+        </aside>
+      </div>
+      <dialog
+        ref={aboutRef}
+        className="about-dialog sources"
+        aria-labelledby="about-title"
+        onClick={(event) => {
+          if (event.target === event.currentTarget) aboutRef.current?.close();
+        }}
+      >
+        <div className="about-body">
+            <div className="about-head">
+              <h2 id="about-title">Sources and method</h2>
+              <button type="button" className="ghost" onClick={() => aboutRef.current?.close()}>
+                Close
+              </button>
+            </div>
             <p>
               The compound score is a weighted mean of factor scores, scaled from 0 to 100.
               Factor weights and place weights use rank-order centroid weights from the priority
               lists. Proximity uses the fastest allowed mode and a decay of 1 / (1 + minutes / 20).
               Walking uses 4.8 km/h. Cycling uses 15.5 km/h. Both multiply straight-line distance
               by 1.25. Transit uses the bundled station graph.
-              The Lines tab adds the fastest transit path from each station to each pin.
+              The Topology tab adds the fastest transit path from each station to each pin.
               It weights each trip by the pin priority. It can also weight each trip by the station score.
             </p>
             <p>
@@ -1783,13 +1816,8 @@ export default function App() {
               ))}
             </ul>
             <p>Grocery build date: {groceries.builtAt}.</p>
-          </section>
-          )}
           </div>
-          </>
-          )}
-        </aside>
-      </div>
+      </dialog>
     </div>
   );
 }

@@ -142,7 +142,7 @@ export function paintZones(
           score,
           excluded,
           color: scoreColour(score, excluded, range),
-          height: scoreHeight(score, excluded),
+          height: scoreHeight(score, excluded, range),
           active: id === selectedId || id === hoverId,
           lowConfidence: row?.rentConfidence === "Low",
         },

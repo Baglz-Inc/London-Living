@@ -37,9 +37,12 @@ export function scoreColour(
   return `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
 }
 
-export function scoreHeight(score: number, excluded: boolean): number {
+// Height is relative to the spread of the current candidates, like colour.
+export function scoreHeight(score: number, excluded: boolean, range: ScoreRange): number {
   if (excluded) return 40;
-  return 120 + Math.max(0, score) * 18;
+  const span = range.max - range.min;
+  const t = span <= 0.05 ? 0.5 : Math.max(0, Math.min(1, (score - range.min) / span));
+  return 150 + t * 1850;
 }
 
 export function formatScore(value: number): string {

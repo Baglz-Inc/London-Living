@@ -30,6 +30,7 @@ export interface GraphIndex {
   nodes: Map<string, GraphNode>;
   busStops: GraphNode[];
   lineName: Map<string, string>;
+  patternLine: Map<string, string>;
   ride: Map<
     string,
     Array<{
@@ -81,6 +82,7 @@ export function buildGraphIndex(
   const walk = new Map<string, Array<{ to: string; minutes: number }>>();
   const nodes = new Map<string, GraphNode>();
   const edgeVia = new Map<string, string[]>();
+  const patternLine = new Map<string, string>();
   const addRide = (
     from: string,
     to: string,
@@ -93,6 +95,7 @@ export function buildGraphIndex(
     const list = ride.get(from) ?? [];
     list.push({ to, line, pattern, minutes, wait, via });
     ride.set(from, list);
+    if (!patternLine.has(pattern)) patternLine.set(pattern, line);
     if (via.length) {
       const key = `${from}|${to}|${line}`;
       const reverse = `${to}|${from}|${line}`;
@@ -156,6 +159,7 @@ export function buildGraphIndex(
     nodes,
     busStops,
     lineName,
+    patternLine,
     ride,
     walk,
     edgeVia,
@@ -206,6 +210,7 @@ function dijkstraFromPoint(
   lat: number,
   index: GraphIndex,
   blockedStation?: string | null,
+  blockedTransfer?: string | null,
 ): SearchResult {
   const startWalks = nearestStations(lon, lat, index.stationList, 4, 1.4, blockedStation);
   const startBuses = nearestBusStops(lon, lat, index.busStops, 6, 0.7);
@@ -275,8 +280,15 @@ function dijkstraFromPoint(
     const stationId = current.key.slice(0, split);
     const pattern = current.key.slice(split + 1);
     if (blockedStation && stationId === blockedStation) continue;
+    const atBlockedTransfer = Boolean(blockedTransfer && stationId === blockedTransfer);
+    const arrivedByWalk = prev.get(current.key)?.via === "walk";
+    const currentLine = pattern ? (index.patternLine.get(pattern) ?? pattern) : "";
     for (const edge of index.ride.get(stationId) ?? []) {
       if (blockedStation && edge.to === blockedStation) continue;
+      if (atBlockedTransfer) {
+        if (!pattern && arrivedByWalk) continue;
+        if (pattern && edge.line !== currentLine) continue;
+      }
       let extra = edge.minutes;
       if (!pattern) extra += edge.wait;
       else if (pattern !== edge.pattern) extra += index.assumptions.interchangeMinutes + edge.wait;
@@ -290,6 +302,7 @@ function dijkstraFromPoint(
     }
     for (const edge of index.walk.get(stationId) ?? []) {
       if (blockedStation && edge.to === blockedStation) continue;
+      if (atBlockedTransfer && pattern) continue;
       const nextKey = `${edge.to}|`;
       const nextCost = current.cost + edge.minutes;
       if (nextCost + 1e-9 < (stateCost.get(nextKey) ?? Infinity)) {
@@ -386,8 +399,9 @@ export function searchFromPoi(
   poi: Poi,
   index: GraphIndex,
   blockedStation?: string | null,
+  blockedTransfer?: string | null,
 ): SearchResult {
-  return dijkstraFromPoint(poi.lon, poi.lat, index, blockedStation);
+  return dijkstraFromPoint(poi.lon, poi.lat, index, blockedStation, blockedTransfer);
 }
 
 export function journeyFromPoint(

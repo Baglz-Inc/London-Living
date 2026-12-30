@@ -21,7 +21,7 @@ export const PRESETS: Preset[] = [
   {
     id: "ally-pally",
     name: "Liam's setup",
-    summary: "Work, hockey, Paddington, and climbing, with rent per bed first.",
+    summary: "Work, hockey, climbing, and Paddington, with rent per bed first.",
     factorOrder: [
       "affordability",
       "proximity",
@@ -44,7 +44,7 @@ export const PRESETS: Preset[] = [
         lon: -0.088873,
         weight: 1,
         maxDistanceKm: null,
-        maxTravelMin: 25,
+        maxTravelMin: 30,
         modes: { ...DEFAULT_MODES },
       },
       {
@@ -53,17 +53,8 @@ export const PRESETS: Preset[] = [
         lon: -0.120235,
         weight: 1,
         maxDistanceKm: null,
-        maxTravelMin: 45,
+        maxTravelMin: 60,
         modes: { transit: true, walk: true, cycle: false },
-      },
-      {
-        name: "Paddington",
-        lat: 51.516581,
-        lon: -0.175689,
-        weight: 1,
-        maxDistanceKm: null,
-        maxTravelMin: 30,
-        modes: { ...DEFAULT_MODES },
       },
       {
         name: "Climbing",
@@ -72,6 +63,15 @@ export const PRESETS: Preset[] = [
         weight: 1,
         maxDistanceKm: null,
         maxTravelMin: 60,
+        modes: { ...DEFAULT_MODES },
+      },
+      {
+        name: "Paddington",
+        lat: 51.516581,
+        lon: -0.175689,
+        weight: 1,
+        maxDistanceKm: null,
+        maxTravelMin: 30,
         modes: { ...DEFAULT_MODES },
       },
     ],
