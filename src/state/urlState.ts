@@ -1,12 +1,30 @@
-import type { CityBundle } from "../city/schema";
+import type { CityBundle, FactorId } from "../city/schema";
 import { PRESETS } from "./presets";
-import type { AppState, Poi, PoiModes, Weights } from "./types";
-import { DEFAULT_MODES } from "./types";
-
-const DEFAULT_WEIGHTS: Weights = PRESETS[1].weights;
+import type { AppState, Poi, PoiModes } from "./types";
+import { DEFAULT_MODES, FACTOR_ORDER } from "./types";
+import { rocWeights } from "../scoring/priority";
 
 function uid(): string {
   return Math.random().toString(36).slice(2, 9);
+}
+
+function isFactorId(value: string): value is FactorId {
+  return (FACTOR_ORDER as string[]).includes(value);
+}
+
+function normaliseOrder(raw: string[] | null, fallback: FactorId[]): FactorId[] {
+  const seen = new Set<FactorId>();
+  const order: FactorId[] = [];
+  for (const item of raw ?? []) {
+    if (isFactorId(item) && !seen.has(item)) {
+      seen.add(item);
+      order.push(item);
+    }
+  }
+  for (const item of fallback) {
+    if (!seen.has(item)) order.push(item);
+  }
+  return order;
 }
 
 export function starterState(city: CityBundle): AppState {
@@ -15,14 +33,15 @@ export function starterState(city: CityBundle): AppState {
     flatSize: "oneBed",
     maxRent: null,
     maxPerBed: null,
-    weights: { ...DEFAULT_WEIGHTS },
+    factorOrder: [...PRESETS[1].factorOrder],
+    factorOff: [],
     pois: [
       {
         id: "work",
         name: starter.name,
         lat: starter.lat,
         lon: starter.lon,
-        weight: starter.weight,
+        weight: 1,
         maxDistanceKm: starter.maxDistanceKm,
         maxTravelMin: null,
         modes: { ...DEFAULT_MODES },
@@ -35,9 +54,11 @@ export function starterState(city: CityBundle): AppState {
     constraintMode: "minutes",
     showBoundaries: true,
     showStationDots: true,
+    showGroceries: false,
+    largeWalkMin: null,
+    lateWalkMin: null,
     sortMode: "score",
     dimension: "2d",
-    zoneDesign: "borders",
   };
 }
 
@@ -99,21 +120,22 @@ function decodePoi(raw: string): Poi | null {
   };
 }
 
+export function withPoiWeights(pois: Poi[]): Poi[] {
+  const weights = rocWeights(pois.length);
+  return pois.map((poi, index) => ({ ...poi, weight: weights[index] ?? 0 }));
+}
+
 export function readState(city: CityBundle): AppState {
   const fallback = starterState(city);
   const params = new URLSearchParams(window.location.search);
   if (![...params.keys()].length) return fallback;
 
-  const weights: Weights = { ...fallback.weights };
-  (Object.keys(weights) as Array<keyof Weights>).forEach((key) => {
-    const value = Number(params.get(`w_${key}`));
-    if (Number.isFinite(value)) weights[key] = value;
-  });
-
-  const pois = (params.get("pois") || "")
-    .split("|")
-    .map(decodePoi)
-    .filter((poi): poi is Poi => poi != null);
+  const pois = withPoiWeights(
+    (params.get("pois") || "")
+      .split("|")
+      .map(decodePoi)
+      .filter((poi): poi is Poi => poi != null),
+  );
 
   const flat = params.get("flat");
   const maxRentRaw = params.get("rent");
@@ -127,6 +149,12 @@ export function readState(city: CityBundle): AppState {
   const view = params.get("view");
   const constraint = params.get("limit");
   const sort = params.get("sort");
+  const largeRaw = params.get("grocLarge");
+  const lateRaw = params.get("grocLate");
+  const order = normaliseOrder((params.get("factors") || "").split(",").filter(Boolean), fallback.factorOrder);
+  const off = (params.get("off") || "")
+    .split(",")
+    .filter(isFactorId);
 
   return {
     flatSize:
@@ -143,7 +171,8 @@ export function readState(city: CityBundle): AppState {
       maxPerBedRaw && Number.isFinite(Number(maxPerBedRaw))
         ? Number(maxPerBedRaw)
         : null,
-    weights,
+    factorOrder: order,
+    factorOff: off,
     pois: pois.length ? pois : fallback.pois,
     selectedId: selected,
     compareIds: compare,
@@ -152,9 +181,12 @@ export function readState(city: CityBundle): AppState {
     constraintMode: constraint === "km" ? "km" : "minutes",
     showBoundaries: params.get("bounds") !== "0",
     showStationDots: params.get("dots") !== "0",
+    showGroceries: params.get("groc") === "1",
+    largeWalkMin:
+      largeRaw && Number.isFinite(Number(largeRaw)) ? Number(largeRaw) : null,
+    lateWalkMin: lateRaw && Number.isFinite(Number(lateRaw)) ? Number(lateRaw) : null,
     sortMode: sort === "rentPerBed" ? "rentPerBed" : "score",
     dimension: params.get("dim") === "3d" ? "3d" : "2d",
-    zoneDesign: params.get("zone") === "contours" ? "contours" : "borders",
   };
 }
 
@@ -163,9 +195,8 @@ export function writeState(state: AppState): void {
   params.set("flat", state.flatSize);
   if (state.maxRent != null) params.set("rent", String(state.maxRent));
   if (state.maxPerBed != null) params.set("bed", String(state.maxPerBed));
-  (Object.keys(state.weights) as Array<keyof Weights>).forEach((key) => {
-    params.set(`w_${key}`, String(state.weights[key]));
-  });
+  params.set("factors", state.factorOrder.join(","));
+  if (state.factorOff.length) params.set("off", state.factorOff.join(","));
   params.set("pois", state.pois.map(encodePoi).join("|"));
   if (state.selectedId) params.set("area", state.selectedId);
   if (state.compareIds.length) params.set("cmp", state.compareIds.join(","));
@@ -175,8 +206,10 @@ export function writeState(state: AppState): void {
   params.set("sort", state.sortMode);
   if (!state.showBoundaries) params.set("bounds", "0");
   if (!state.showStationDots) params.set("dots", "0");
+  if (state.showGroceries) params.set("groc", "1");
+  if (state.largeWalkMin != null) params.set("grocLarge", String(state.largeWalkMin));
+  if (state.lateWalkMin != null) params.set("grocLate", String(state.lateWalkMin));
   params.set("dim", state.dimension);
-  params.set("zone", state.zoneDesign);
   const next = `${window.location.pathname}?${params.toString()}`;
   window.history.replaceState(null, "", next);
 }

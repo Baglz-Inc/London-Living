@@ -6,7 +6,8 @@ export type FactorId =
   | "wellbeing"
   | "safety"
   | "green"
-  | "transit";
+  | "transit"
+  | "grocery";
 
 export interface DataSource {
   id: string;
@@ -102,6 +103,8 @@ export interface BoroughGeometry {
   }>;
 }
 
+export type RentConfidence = "High" | "Medium" | "Low";
+
 export interface StationRent {
   monthly: number | null;
   perBed: number | null;
@@ -110,12 +113,22 @@ export interface StationRent {
   label: string | null;
   listingCount: number;
   listingMedian: number | null;
+  listingPerBedMedian?: number | null;
+  perBedQ1?: number | null;
+  perBedQ3?: number | null;
+  dateFrom?: string | null;
+  dateTo?: string | null;
+  listingSources?: string[];
+  confidence?: RentConfidence;
+  pointPrecisionShare?: number | null;
   districtMedian: number | null;
   districtCount: number | null;
   boroughMedian: number | null;
   msoaScaled: number | null;
   msoaRatio: number | null;
   msoaPriceBasis: string | null;
+  baselineMonthly?: number | null;
+  blendWeight?: number | null;
 }
 
 export interface StationRecord {
@@ -144,6 +157,7 @@ export interface StationRecord {
     note: string;
   };
   rent: Record<HomeSize, StationRent>;
+  listingsWithin800m?: number;
 }
 
 export interface StationsBundle {
@@ -156,6 +170,10 @@ export interface StationsBundle {
     stationsWithListingMedian: number;
     sourceUrl: string;
     sourceNote: string;
+    stationsWithFiveListingsBefore?: number;
+    stationsWithFiveListingsAfter?: number;
+    stationsWithFiveOneBedBefore?: number;
+    stationsWithFiveOneBedAfter?: number;
   };
   stations: StationRecord[];
 }

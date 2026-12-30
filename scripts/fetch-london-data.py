@@ -6,6 +6,7 @@ The script writes:
   public/data/london/city.json
   public/data/london/stations.json
   public/data/london/transit-graph.json
+  public/data/london/groceries.json
 
 It uses only public sources. It does not invent missing values.
 Run from the repository root:
@@ -745,11 +746,19 @@ def main() -> None:
     log(f"Wrote {OUT / 'boroughs.geojson'}")
     log(f"Wrote {OUT / 'city.json'}")
     log(f"Areas: {len(records)}; places: {len(places)}")
-    log("Build station hubs and transit graph")
+    log("Build combined rental listing table")
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from build_rent_listings import main as build_listing_table
+
+    build_listing_table()
+    log("Build station hubs and transit graph")
     from build_stations import main as build_station_data
 
     build_station_data()
+    log("Build grocery stores and opening hours")
+    from build_groceries import build as build_grocery_data
+
+    build_grocery_data()
 
 
 if __name__ == "__main__":

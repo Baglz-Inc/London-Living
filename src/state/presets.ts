@@ -1,11 +1,13 @@
-import type { Poi, Weights } from "./types";
-import { DEFAULT_MODES } from "./types";
+import type { FactorId } from "../city/schema";
+import type { Poi } from "./types";
+import { DEFAULT_MODES, FACTOR_ORDER } from "./types";
 
 export interface Preset {
   id: string;
   name: string;
   summary: string;
-  weights: Weights;
+  factorOrder: FactorId[];
+  factorOff?: FactorId[];
   flatSize?: "room" | "oneBed" | "twoBed" | "threeBed" | "fourBed";
   pois?: Array<Omit<Poi, "id">>;
 }
@@ -15,21 +17,22 @@ export const PRESETS: Preset[] = [
     id: "ally-pally",
     name: "London Bridge + Ally Pally",
     summary: "Work at London Bridge, hockey at Alexandra Palace, and Paddington.",
-    weights: {
-      proximity: 30,
-      affordability: 20,
-      wellbeing: 10,
-      safety: 15,
-      green: 10,
-      transit: 15,
-    },
+    factorOrder: [
+      "proximity",
+      "affordability",
+      "grocery",
+      "safety",
+      "transit",
+      "wellbeing",
+      "green",
+    ],
     flatSize: "oneBed",
     pois: [
       {
         name: "Work",
         lat: 51.505721,
         lon: -0.088873,
-        weight: 1.4,
+        weight: 1,
         maxDistanceKm: null,
         maxTravelMin: 15,
         modes: { ...DEFAULT_MODES },
@@ -57,41 +60,36 @@ export const PRESETS: Preset[] = [
   {
     id: "balanced",
     name: "Balanced",
-    summary: "Give each factor a similar weight.",
-    weights: {
-      proximity: 20,
-      affordability: 20,
-      wellbeing: 15,
-      safety: 15,
-      green: 15,
-      transit: 15,
-    },
+    summary: "Keep commute, rent, and the other factors in a steady order.",
+    factorOrder: [...FACTOR_ORDER],
   },
   {
     id: "budget",
     name: "Budget commuter",
-    summary: "Favour lower rent per bed and short trips to your pins.",
-    weights: {
-      proximity: 35,
-      affordability: 40,
-      wellbeing: 5,
-      safety: 5,
-      green: 5,
-      transit: 10,
-    },
+    summary: "Put rent per bed and commute first.",
+    factorOrder: [
+      "affordability",
+      "proximity",
+      "grocery",
+      "transit",
+      "safety",
+      "wellbeing",
+      "green",
+    ],
     flatSize: "oneBed",
   },
   {
     id: "safety",
     name: "Safety and wellbeing",
-    summary: "Favour safer places, higher wellbeing, and green cover.",
-    weights: {
-      proximity: 15,
-      affordability: 10,
-      wellbeing: 30,
-      safety: 30,
-      green: 10,
-      transit: 5,
-    },
+    summary: "Put safety and wellbeing first.",
+    factorOrder: [
+      "safety",
+      "wellbeing",
+      "green",
+      "proximity",
+      "affordability",
+      "grocery",
+      "transit",
+    ],
   },
 ];

@@ -559,29 +559,13 @@ def load_borough_rents() -> dict[str, dict]:
 
 
 def load_listings() -> list[dict]:
-    path = fetch(LISTING_URL, CACHE / "london-rent-listings-2025.csv")
-    rows = []
-    with path.open(newline="", encoding="utf-8", errors="replace") as handle:
-        reader = csv.DictReader(handle)
-        for row in reader:
-            price = parse_number(row.get("price"))
-            beds = parse_number(row.get("bedrooms"))
-            lat = parse_number(row.get("latitude"))
-            lon = parse_number(row.get("longitude"))
-            if price is None or beds is None or lat is None or lon is None:
-                continue
-            if price < 300 or price > 20000:
-                continue
-            rows.append(
-                {
-                    "price": price,
-                    "bedrooms": int(beds),
-                    "lat": lat,
-                    "lon": lon,
-                    "postcode": row.get("postcode") or "",
-                }
-            )
-    return rows
+    from build_rent_listings import main as build_listing_table
+    from rent_model import load_combined_listings, prepare_listings
+
+    combined = CACHE / "rent-listings-combined.json"
+    if not combined.exists():
+        build_listing_table()
+    return prepare_listings(load_combined_listings())
 
 
 def listing_size(bedrooms: int) -> str | None:
@@ -730,83 +714,17 @@ def build_rents(
     msoa_prices: dict,
     borough_msoa_median: dict,
 ) -> dict:
-    nearby = [
-        listing
-        for listing in listings
-        if haversine_km(station["lon"], station["lat"], listing["lon"], listing["lat"])
-        <= LISTING_RADIUS_KM
-    ]
-    by_size: dict[str, list[float]] = defaultdict(list)
-    for listing in nearby:
-        size = listing_size(listing["bedrooms"])
-        if size:
-            by_size[size].append(listing["price"])
+    from rent_model import build_station_rents
 
-    borough = borough_rents.get(station["boroughName"]) or {}
-    district = district_rents.get(station.get("postcodeDistrict") or "") or {}
-    msoa = msoa_prices.get(station.get("msoaCode") or "")
-    rents = {}
-    for size in ["room", "oneBed", "twoBed", "threeBed", "fourBed"]:
-        borough_median = (borough.get(size) or {}).get("median")
-        listing_prices = by_size.get(size) or []
-        listing_median = median(listing_prices)
-        district_median = (district.get(size) or {}).get("median")
-        district_count = (district.get(size) or {}).get("count")
-        scaled = None
-        ratio = None
-        price_field = None
-        if msoa and borough_median is not None:
-            local_price = msoa.get("flatPrice") or msoa.get("allPrice")
-            price_field = "flat" if msoa.get("flatPrice") else "all dwellings"
-            base = borough_msoa_median.get(station["boroughId"])
-            if local_price and base:
-                ratio = local_price / base
-                scaled = round(borough_median * ratio)
-
-        chosen = None
-        source = None
-        label = None
-        if size != "room" and listing_median is not None and len(listing_prices) >= LISTING_MIN_COUNT:
-            chosen = round(listing_median)
-            source = "listings-800m"
-            label = (
-                f"Median asking rent from {len(listing_prices)} public listings "
-                f"within 800 m of the station."
-            )
-        elif district_median is not None:
-            chosen = district_median
-            source = "ons-postcode-district"
-            label = (
-                f"ONS median rent for postcode district {station.get('postcodeDistrict')}."
-            )
-        elif scaled is not None:
-            chosen = scaled
-            source = "msoa-scaled-borough"
-            label = (
-                "Estimate: official borough median rent scaled by the local MSOA "
-                "median price ratio."
-            )
-        elif borough_median is not None:
-            chosen = borough_median
-            source = "ons-borough"
-            label = "Official ONS borough median rent."
-
-        beds = {"room": 1, "oneBed": 1, "twoBed": 2, "threeBed": 3, "fourBed": 4}[size]
-        rents[size] = {
-            "monthly": chosen,
-            "perBed": None if chosen is None else round(chosen / beds),
-            "bedsDivisor": beds,
-            "source": source,
-            "label": label,
-            "listingCount": len(listing_prices),
-            "listingMedian": None if listing_median is None else round(listing_median),
-            "districtMedian": district_median,
-            "districtCount": district_count,
-            "boroughMedian": borough_median,
-            "msoaScaled": scaled,
-            "msoaRatio": None if ratio is None else round(ratio, 3),
-            "msoaPriceBasis": price_field,
-        }
+    rents, nearby = build_station_rents(
+        station,
+        listings,
+        district_rents,
+        borough_rents,
+        msoa_prices,
+        borough_msoa_median,
+    )
+    station["listingsWithin800m"] = nearby
     return rents
 
 
@@ -974,7 +892,7 @@ def main() -> None:
             borough_msoa_median,
         )
         if any(
-            (station["rent"][size]["source"] == "listings-800m")
+            station["rent"][size]["source"] in {"listings-800m", "listings-blended"}
             for size in station["rent"]
         ):
             listing_hits += 1
@@ -1020,10 +938,8 @@ def main() -> None:
             "stationsWithListingMedian": listing_hits,
             "sourceUrl": LISTING_URL,
             "sourceNote": (
-                "Public GitHub CSV of London rental listings. The repository says the "
-                "listings were scraped from Rightmove. The file was uploaded on 10 June 2025. "
-                "The repository does not state a licence. The app uses a listing median only "
-                "when at least 5 listings of that bedroom count lie within 800 m."
+                "Station rent blends time-adjusted public listings within 800 m "
+                "toward the ONS district or borough baseline. See rent-sources.json."
             ),
         },
         "stations": stations,

@@ -3,7 +3,6 @@ import type { FactorId, HomeSize } from "../city/schema";
 export type TravelMode = "transit" | "walk" | "cycle";
 export type ViewMode = "stations" | "boroughs";
 export type DimensionMode = "2d" | "3d";
-export type ZoneDesign = "borders" | "contours";
 export type ConstraintMode = "minutes" | "km";
 export type SortMode = "score" | "rentPerBed";
 
@@ -31,13 +30,15 @@ export interface Weights {
   safety: number;
   green: number;
   transit: number;
+  grocery: number;
 }
 
 export interface AppState {
   flatSize: HomeSize;
   maxRent: number | null;
   maxPerBed: number | null;
-  weights: Weights;
+  factorOrder: FactorId[];
+  factorOff: FactorId[];
   pois: Poi[];
   selectedId: string | null;
   compareIds: string[];
@@ -46,18 +47,31 @@ export interface AppState {
   constraintMode: ConstraintMode;
   showBoundaries: boolean;
   showStationDots: boolean;
+  showGroceries: boolean;
+  largeWalkMin: number | null;
+  lateWalkMin: number | null;
   sortMode: SortMode;
   dimension: DimensionMode;
-  zoneDesign: ZoneDesign;
 }
 
+export const FACTOR_ORDER: FactorId[] = [
+  "proximity",
+  "affordability",
+  "grocery",
+  "safety",
+  "transit",
+  "wellbeing",
+  "green",
+];
+
 export const FACTOR_LABELS: Record<FactorId, string> = {
-  proximity: "POI proximity",
-  affordability: "Rent per bed",
-  wellbeing: "Happiness and wellbeing",
+  proximity: "Commute",
+  affordability: "Rent £/bed",
+  wellbeing: "Wellbeing",
   safety: "Safety",
   green: "Green cover",
-  transit: "Public transport access",
+  transit: "Public transport",
+  grocery: "Grocery index",
 };
 
 export const HOME_LABELS: Record<HomeSize, string> = {

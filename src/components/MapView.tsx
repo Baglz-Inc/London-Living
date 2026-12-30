@@ -8,21 +8,20 @@ import {
   type GeoJSONSource,
   type MapLayerMouseEvent,
 } from "maplibre-gl";
+import type { GroceryStore } from "../city/grocerySchema";
 import type { BoroughGeometry, CityBundle, StationRecord } from "../city/schema";
 import { activeScoreRange, formatScore, scoreColour, scoreHeight } from "../scoring/colour";
+import { todayHours } from "../scoring/grocery";
+import { haversineKm } from "../scoring/geo";
 import type { AreaScore } from "../scoring/score";
-import {
-  buildContourSurface,
-  buildVoronoiZones,
-  nearestOpenStation,
-  paintZones,
-} from "../scoring/zones";
-import type { DimensionMode, Poi, ViewMode, ZoneDesign } from "../state/types";
+import { buildVoronoiZones, nearestOpenStation, paintZones } from "../scoring/zones";
+import type { DimensionMode, Poi, ViewMode } from "../state/types";
 
 interface MapViewProps {
   city: CityBundle;
   geometry: BoroughGeometry;
   stations: StationRecord[];
+  stores: GroceryStore[];
   scores: AreaScore[];
   pois: Poi[];
   selectedId: string | null;
@@ -31,8 +30,8 @@ interface MapViewProps {
   view: ViewMode;
   showBoundaries: boolean;
   showStationDots: boolean;
+  showGroceries: boolean;
   dimension: DimensionMode;
-  zoneDesign: ZoneDesign;
   focusMode: "results" | "london";
   focusNonce: number;
   onSelect: (id: string) => void;
@@ -84,6 +83,7 @@ export default function MapView({
   city,
   geometry,
   stations,
+  stores,
   scores,
   pois,
   selectedId,
@@ -92,8 +92,8 @@ export default function MapView({
   view,
   showBoundaries,
   showStationDots,
+  showGroceries,
   dimension,
-  zoneDesign,
   focusMode,
   focusNonce,
   onSelect,
@@ -106,6 +106,8 @@ export default function MapView({
   const popupRef = useRef<Popup | null>(null);
   const markersRef = useRef<Marker[]>([]);
   const [ready, setReady] = useState(false);
+  const [zoom, setZoom] = useState(city.city.defaultZoom);
+  const [bounds, setBounds] = useState<[number, number, number, number] | null>(null);
   const placingRef = useRef(placing);
   const viewRef = useRef(view);
   const stationsRef = useRef(stations);
@@ -134,17 +136,6 @@ export default function MapView({
     () => paintZones(voronoi, scoreById, range, selectedId, hoverId),
     [voronoi, scoreById, range, selectedId, hoverId],
   );
-  const [contours, setContours] = useState<ReturnType<typeof buildContourSurface> | null>(null);
-  useEffect(() => {
-    if (view !== "stations" || zoneDesign !== "contours") {
-      setContours(null);
-      return;
-    }
-    const handle = window.setTimeout(() => {
-      setContours(buildContourSurface(stations, scores, geometry, city.city.bounds, range));
-    }, 0);
-    return () => window.clearTimeout(handle);
-  }, [view, zoneDesign, stations, scores, geometry, city.city.bounds, range]);
 
   const boroughData = useMemo<GeoJSON.FeatureCollection>(() => {
     return {
@@ -192,6 +183,46 @@ export default function MapView({
     };
   }, [stations, scoreById, range, selectedId, hoverId]);
 
+  const groceryData = useMemo<GeoJSON.FeatureCollection>(() => {
+    const selected = scores.find((row) => row.id === selectedId);
+    const origin = selected?.station
+      ? { lon: selected.station.lon, lat: selected.station.lat }
+      : selected
+        ? { lon: selected.area.centroid[0], lat: selected.area.centroid[1] }
+        : null;
+    const zoomedIn = zoom >= 12.8;
+    if (!showGroceries || (!origin && !zoomedIn)) {
+      return emptyCollection();
+    }
+    const features = stores
+      .filter((store) => {
+        if (origin && haversineKm(origin.lon, origin.lat, store.lon, store.lat) <= 1.2) {
+          return true;
+        }
+        if (!zoomedIn || origin || !bounds) return false;
+        return (
+          store.lon >= bounds[0] &&
+          store.lon <= bounds[2] &&
+          store.lat >= bounds[1] &&
+          store.lat <= bounds[3]
+        );
+      })
+      .map((store) => ({
+        type: "Feature" as const,
+        properties: {
+          id: store.id,
+          name: store.name,
+          sizeClass: store.sizeClass,
+          lateNight: store.lateNight,
+          open24h: store.open24h,
+          hours: todayHours(store),
+          estimated: store.hoursEstimated,
+        },
+        geometry: { type: "Point" as const, coordinates: [store.lon, store.lat] },
+      }));
+    return { type: "FeatureCollection", features };
+  }, [bounds, scores, selectedId, showGroceries, stores, zoom]);
+
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
     const map = new MapLibreMap({
@@ -216,9 +247,7 @@ export default function MapView({
       const feature = event.features?.[0];
       if (!feature) return null;
       const id = feature.properties?.id;
-      if (typeof id === "string" && !id.startsWith("band-") && !id.startsWith("hill-")) {
-        return id;
-      }
+      if (typeof id === "string") return id;
       const nearest = nearestOpenStation(
         event.lngLat.lng,
         event.lngLat.lat,
@@ -233,6 +262,8 @@ export default function MapView({
         callbacks.current.onPlace(event.lngLat.lat, event.lngLat.lng);
         return;
       }
+      const groceryHits = map.queryRenderedFeatures(event.point, { layers: ["grocery-dots"] });
+      if (groceryHits.length) return;
       const id = pickId(event);
       if (id) callbacks.current.onSelect(id);
     };
@@ -240,10 +271,8 @@ export default function MapView({
     map.on("load", () => {
       map.addSource("boroughs", { type: "geojson", data: emptyCollection() });
       map.addSource("zones", { type: "geojson", data: emptyCollection() });
-      map.addSource("contours", { type: "geojson", data: emptyCollection() });
-      map.addSource("contour-lines", { type: "geojson", data: emptyCollection() });
-      map.addSource("hills", { type: "geojson", data: emptyCollection() });
       map.addSource("stations", { type: "geojson", data: emptyCollection() });
+      map.addSource("groceries", { type: "geojson", data: emptyCollection() });
 
       map.addLayer({
         id: "borough-fill",
@@ -280,7 +309,14 @@ export default function MapView({
         source: "zones",
         paint: {
           "fill-color": ["get", "color"],
-          "fill-opacity": ["case", ["get", "excluded"], 0.42, 0.78],
+          "fill-opacity": [
+            "case",
+            ["get", "excluded"],
+            0.42,
+            ["get", "lowConfidence"],
+            0.48,
+            0.78,
+          ],
         },
       });
       map.addLayer({
@@ -291,7 +327,12 @@ export default function MapView({
           "fill-extrusion-color": ["get", "color"],
           "fill-extrusion-height": ["get", "height"],
           "fill-extrusion-base": 0,
-          "fill-extrusion-opacity": 0.9,
+          "fill-extrusion-opacity": [
+            "case",
+            ["get", "lowConfidence"],
+            0.55,
+            0.9,
+          ],
         },
       });
       map.addLayer({
@@ -301,46 +342,6 @@ export default function MapView({
         paint: {
           "line-color": ["case", ["get", "active"], "#163038", "#f8fafc"],
           "line-width": ["case", ["get", "active"], 2.2, 1],
-        },
-      });
-      map.addLayer({
-        id: "contour-fill",
-        type: "fill",
-        source: "contours",
-        paint: {
-          "fill-color": ["get", "color"],
-          "fill-opacity": 0.62,
-        },
-      });
-      map.addLayer({
-        id: "contour-extrusion",
-        type: "fill-extrusion",
-        source: "contours",
-        paint: {
-          "fill-extrusion-color": ["get", "color"],
-          "fill-extrusion-height": ["get", "height"],
-          "fill-extrusion-base": 0,
-          "fill-extrusion-opacity": 0.92,
-        },
-      });
-      map.addLayer({
-        id: "contour-line",
-        type: "line",
-        source: "contour-lines",
-        paint: {
-          "line-color": "#ffffff",
-          "line-width": 0.7,
-          "line-opacity": 0.7,
-        },
-      });
-      map.addLayer({
-        id: "hill-extrusion",
-        type: "fill-extrusion",
-        source: "hills",
-        paint: {
-          "fill-extrusion-color": ["get", "color"],
-          "fill-extrusion-height": ["get", "height"],
-          "fill-extrusion-opacity": 0.92,
         },
       });
       map.addLayer({
@@ -355,15 +356,32 @@ export default function MapView({
           "circle-opacity": ["case", ["get", "excluded"], 0.45, 0.95],
         },
       });
+      map.addLayer({
+        id: "grocery-dots",
+        type: "circle",
+        source: "groceries",
+        paint: {
+          "circle-radius": ["case", ["==", ["get", "sizeClass"], "large"], 7, 4.5],
+          "circle-color": [
+            "case",
+            ["get", "open24h"],
+            "#1d4ed8",
+            ["get", "lateNight"],
+            "#7c3aed",
+            ["==", ["get", "sizeClass"], "large"],
+            "#0f766e",
+            "#f59e0b",
+          ],
+          "circle-stroke-color": "#ffffff",
+          "circle-stroke-width": 1.4,
+        },
+      });
 
       const interactive = [
         "borough-fill",
         "borough-extrusion",
         "zone-fill",
         "zone-extrusion",
-        "contour-fill",
-        "contour-extrusion",
-        "hill-extrusion",
         "station-dots",
       ];
       for (const layer of interactive) {
@@ -389,12 +407,42 @@ export default function MapView({
           popupRef.current?.remove();
         });
       }
+      map.on("click", "grocery-dots", (event) => {
+        const feature = event.features?.[0];
+        if (!feature || !popupRef.current) return;
+        const props = feature.properties ?? {};
+        const size = props.sizeClass === "large" ? "Large" : "Small";
+        const late = props.open24h ? " · 24 hours" : props.lateNight ? " · Late" : "";
+        const estimated = props.estimated ? " · Estimated hours" : "";
+        popupRef.current
+          .setLngLat(event.lngLat)
+          .setHTML(
+            `<strong>${props.name}</strong><br/>${size}${late}<br/>${props.hours}${estimated}`,
+          )
+          .addTo(map);
+      });
+      map.on("mouseenter", "grocery-dots", () => {
+        map.getCanvas().style.cursor = "pointer";
+      });
+      map.on("mouseleave", "grocery-dots", () => {
+        map.getCanvas().style.cursor = "";
+      });
       map.on("click", (event) => {
         if (!placingRef.current) return;
-        const hits = map.queryRenderedFeatures(event.point, { layers: interactive });
+        const hits = map.queryRenderedFeatures(event.point, {
+          layers: [...interactive, "grocery-dots"],
+        });
         if (hits.length) return;
         callbacks.current.onPlace(event.lngLat.lat, event.lngLat.lng);
       });
+      const rememberView = () => {
+        const next = map.getBounds();
+        setZoom(map.getZoom());
+        setBounds([next.getWest(), next.getSouth(), next.getEast(), next.getNorth()]);
+      };
+      map.on("zoomend", rememberView);
+      map.on("moveend", rememberView);
+      rememberView();
       setReady(true);
       map.resize();
     });
@@ -415,39 +463,28 @@ export default function MapView({
     setSource(map, "boroughs", boroughData);
     setSource(map, "zones", paintedZones as unknown as GeoJSON.FeatureCollection);
     setSource(map, "stations", stationData);
-    if (contours) {
-      setSource(map, "contours", contours.fills as unknown as GeoJSON.FeatureCollection);
-      setSource(map, "contour-lines", contours.lines as unknown as GeoJSON.FeatureCollection);
-      setSource(map, "hills", contours.hills as unknown as GeoJSON.FeatureCollection);
-    }
+    setSource(map, "groceries", groceryData);
 
     const stationsView = view === "stations";
     const flat = dimension === "2d";
     setVisible(map, "borough-fill", view === "boroughs" && flat);
     setVisible(map, "borough-extrusion", view === "boroughs" && !flat);
     setVisible(map, "borough-line", showBoundaries || view === "boroughs");
-    setVisible(map, "zone-fill", stationsView && zoneDesign === "borders" && flat);
-    setVisible(map, "zone-extrusion", stationsView && zoneDesign === "borders" && !flat);
-    setVisible(map, "zone-line", stationsView && zoneDesign === "borders");
-    setVisible(map, "contour-fill", stationsView && zoneDesign === "contours" && flat);
-    setVisible(map, "contour-line", stationsView && zoneDesign === "contours" && flat);
-    setVisible(map, "contour-extrusion", stationsView && zoneDesign === "contours" && !flat);
-    setVisible(map, "hill-extrusion", false);
-    setVisible(
-      map,
-      "station-dots",
-      stationsView && (showStationDots || zoneDesign === "contours"),
-    );
+    setVisible(map, "zone-fill", stationsView && flat);
+    setVisible(map, "zone-extrusion", stationsView && !flat);
+    setVisible(map, "zone-line", stationsView);
+    setVisible(map, "station-dots", stationsView && showStationDots);
+    setVisible(map, "grocery-dots", showGroceries);
   }, [
     boroughData,
     paintedZones,
     stationData,
-    contours,
+    groceryData,
     view,
     dimension,
-    zoneDesign,
     showBoundaries,
     showStationDots,
+    showGroceries,
     ready,
   ]);
 
@@ -509,6 +546,21 @@ export default function MapView({
 
   useEffect(() => {
     const map = mapRef.current;
+    if (!map || !ready || !selectedId) return;
+    const row = scoresRef.current.find((item) => item.id === selectedId);
+    if (!row) return;
+    const center: [number, number] = row.station
+      ? [row.station.lon, row.station.lat]
+      : row.area.centroid;
+    map.easeTo({
+      center,
+      zoom: Math.max(map.getZoom(), row.station ? 13.4 : 11.6),
+      duration: 700,
+    });
+  }, [selectedId, ready]);
+
+  useEffect(() => {
+    const map = mapRef.current;
     if (!map || !ready) return;
     markersRef.current.forEach((marker) => marker.remove());
     markersRef.current = pois.map((poi) => {
@@ -546,12 +598,26 @@ export default function MapView({
           <span>
             <i className="swatch poi" /> POI pin
           </span>
+          <span>Dim zone: low rent confidence</span>
         </div>
+        {showGroceries ? (
+          <div className="legend-keys">
+            <span>
+              <i className="swatch store-large" /> Large store
+            </span>
+            <span>
+              <i className="swatch store-small" /> Small store
+            </span>
+            <span>
+              <i className="swatch store-late" /> Late or 24 hours
+            </span>
+          </div>
+        ) : null}
         {dimension === "3d" ? <div className="legend-note">Height = score</div> : null}
         <div className="legend-note">
           {placing
             ? "Click the map to place the new pin."
-            : "Click a zone or station to open its score."}
+            : "Click a zone or station to open its details."}
         </div>
       </div>
     </div>

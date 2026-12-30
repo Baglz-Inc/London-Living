@@ -1,0 +1,199 @@
+{
+  "builtAt": "2026-12-29",
+  "combinedBeforeDedupe": 50665,
+  "combinedAfterDedupe": 45172,
+  "sources": [
+    {
+      "id": "psgpyc-kaggle",
+      "title": "London Property Rental Dataset",
+      "url": "https://www.kaggle.com/datasets/psgpyc/london-property-rental",
+      "licence": "MIT",
+      "portal": "Rightmove",
+      "datasetDate": "2024-05",
+      "dateNote": "Kaggle last updated 3 May 2024. The file has no listing date column.",
+      "listingCountKept": 2468,
+      "dateRange": [
+        "2024-05",
+        "2024-05"
+      ],
+      "precision": {
+        "point": 0,
+        "postcode": 141,
+        "outcode": 2327
+      },
+      "extra": {
+        "rawRows": 3478,
+        "shortTermDropped": 102,
+        "ungeocoded": 664,
+        "keptBeforeDedupe": 2468,
+        "withFullPostcode": 141,
+        "withOutcodeCentroid": 2327
+      }
+    },
+    {
+      "id": "cmcevoy-2025",
+      "title": "london_flats.csv",
+      "url": "https://github.com/cmcevoy0405/london_recommendation_system/blob/main/london_house_prices/data_gathering/london_flats.csv",
+      "licence": "No licence stated",
+      "portal": "Rightmove",
+      "datasetDate": "2025-06",
+      "dateNote": "Repository uploaded 10 June 2025. The file has no listing date column.",
+      "listingCountKept": 969,
+      "dateRange": [
+        "2025-06",
+        "2025-06"
+      ],
+      "precision": {
+        "point": 969,
+        "postcode": 0,
+        "outcode": 0
+      },
+      "extra": {}
+    },
+    {
+      "id": "serganuf-2025",
+      "title": "London_Rent Rightmove workbooks",
+      "url": "https://github.com/SergAnuf/London_Rent/tree/main/data/raw",
+      "licence": "No licence stated",
+      "portal": "Rightmove",
+      "datasetDate": "2025-01",
+      "dateNote": "Workbook names are dated 5 to 7 January 2025. Rows also carry addedOn dates.",
+      "listingCountKept": 26729,
+      "dateRange": [
+        "2015-01",
+        "2025-01"
+      ],
+      "precision": {
+        "point": 26729,
+        "postcode": 0,
+        "outcode": 0
+      },
+      "extra": {}
+    },
+    {
+      "id": "jakeyk11-2023",
+      "title": "london-2023-03-16.csv",
+      "url": "https://github.com/jakeyk11/property-value-analysis/blob/main/data_directory/rental_data/london-2023-03-16.csv",
+      "licence": "Apache-2.0 on the repository. The README says Rightmove does not authorise scrapers.",
+      "portal": "Rightmove",
+      "datasetDate": "2023-03",
+      "dateNote": "File name date 16 March 2023.",
+      "listingCountKept": 16498,
+      "dateRange": [
+        "2023-03",
+        "2023-03"
+      ],
+      "precision": {
+        "point": 16498,
+        "postcode": 0,
+        "outcode": 0
+      },
+      "extra": {}
+    },
+    {
+      "id": "tsteeley-2025",
+      "title": "rentalFinder listings.csv",
+      "url": "https://github.com/TSteeley/rentalFinder/blob/main/data/listings.csv",
+      "licence": "No licence stated",
+      "portal": "Rightmove",
+      "datasetDate": "2025-05",
+      "dateNote": "Repository pushed 30 May 2025. The file has no listing date column.",
+      "listingCountKept": 750,
+      "dateRange": [
+        "2025-05",
+        "2025-05"
+      ],
+      "precision": {
+        "point": 750,
+        "postcode": 0,
+        "outcode": 0
+      },
+      "extra": {}
+    },
+    {
+      "id": "fpcmotif-2026",
+      "title": "london-rent-tracker sightings",
+      "url": "https://github.com/fpcMotif/london-rent-tracker/blob/main/data/tracker.db",
+      "licence": "No licence stated",
+      "portal": "Rightmove, Zoopla, OpenRent, and build-to-rent",
+      "datasetDate": "2026-10",
+      "dateNote": "Tracker run date 22 October 2026. The file holds 2-bed listings only.",
+      "listingCountKept": 1315,
+      "dateRange": [
+        "2026-10",
+        "2026-10"
+      ],
+      "precision": {
+        "point": 1315,
+        "postcode": 0,
+        "outcode": 0
+      },
+      "extra": {}
+    },
+    {
+      "id": "spareroom-kaggle-2023",
+      "title": "Uk Room Prices",
+      "url": "https://www.kaggle.com/datasets/kwewqaweae/uk-room-prices",
+      "licence": "CC0",
+      "portal": "SpareRoom",
+      "datasetDate": "2023-04",
+      "dateNote": "Snapshot files dated 16 and 17 April 2023.",
+      "listingCountKept": 844,
+      "dateRange": [
+        "2023-04",
+        "2023-04"
+      ],
+      "precision": {
+        "point": 0,
+        "postcode": 0,
+        "outcode": 844
+      },
+      "extra": {}
+    },
+    {
+      "id": "zoopla-kaggle-2023",
+      "title": "Listed Properties in London from Zoopla.co.uk",
+      "url": "https://www.kaggle.com/datasets/datasciencerikiakbar/listed-properties-in-london-from-zooplacouk",
+      "licence": "CC BY-NC-SA 4.0",
+      "portal": "Zoopla",
+      "datasetDate": "2023-01",
+      "dateNote": "Listed dates in the file are in January 2023.",
+      "listingCountKept": 996,
+      "dateRange": [
+        "2023-01",
+        "2023-01"
+      ],
+      "precision": {
+        "point": 0,
+        "postcode": 0,
+        "outcode": 996
+      },
+      "extra": {}
+    },
+    {
+      "id": "onthemarket-hf-2026",
+      "title": "UK rental listings by city from OnTheMarket",
+      "url": "https://huggingface.co/datasets/bowmark-ai/onthemarket-uk-rents-by-city",
+      "licence": "other, as stated on the Hugging Face card",
+      "portal": "OnTheMarket",
+      "datasetDate": "2026-12",
+      "dateNote": "Sample collected 22 December 2026. London is one of the city samples.",
+      "listingCountKept": 96,
+      "dateRange": [
+        "2026-12",
+        "2026-12"
+      ],
+      "precision": {
+        "point": 0,
+        "postcode": 0,
+        "outcode": 96
+      },
+      "extra": {}
+    }
+  ],
+  "notes": [
+    "The build uses existing public dataset files. It does not scrape listing sites.",
+    "Rows with only a postcode district use the postcodes.io district centroid.",
+    "A district centroid is less precise than a listing coordinate."
+  ]
+}

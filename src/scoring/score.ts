@@ -8,6 +8,7 @@ import type {
 import type { ConstraintMode, Poi, Weights } from "../state/types";
 import { HOME_BEDS } from "../state/types";
 import { haversineKm, minDistanceToGeometryKm } from "./geo";
+import type { GrocerySummary } from "./grocery";
 import type { GraphIndex, Journey } from "./travel";
 import { journeyFromPoint, searchFromPoi } from "./travel";
 
@@ -39,7 +40,16 @@ export interface AreaScore {
   poiJourneys: PoiJourney[];
   rentMonthly: number | null;
   rentPerBed: number | null;
+  rentPerBedLow: number | null;
+  rentPerBedHigh: number | null;
+  rentConfidence: "High" | "Medium" | "Low" | null;
   rentLabel: string;
+  grocery: GrocerySummary | null;
+}
+
+export interface GroceryLimits {
+  largeWalkMin: number | null;
+  lateWalkMin: number | null;
 }
 
 const DECAY_MIN = 20;
@@ -115,6 +125,8 @@ function applyLimits(
   rentPerBed: number | null,
   maxRent: number | null,
   maxPerBed: number | null,
+  grocery: GrocerySummary | null,
+  groceryLimits: GroceryLimits,
 ): string[] {
   const reasons: string[] = [];
   if (maxRent != null && rentMonthly != null && rentMonthly > maxRent) {
@@ -140,6 +152,22 @@ function applyLimits(
     }
     if (constraintMode === "km" && poi.maxDistanceKm != null && row.edgeKm > poi.maxDistanceKm) {
       reasons.push(`${poi.name} is more than ${poi.maxDistanceKm} km from this place.`);
+    }
+  }
+  if (groceryLimits.largeWalkMin != null) {
+    const walk = grocery?.largeWalkMin;
+    if (walk == null || Math.round(walk) > groceryLimits.largeWalkMin) {
+      reasons.push(
+        `No large supermarket is within a ${groceryLimits.largeWalkMin} min walk.`,
+      );
+    }
+  }
+  if (groceryLimits.lateWalkMin != null) {
+    const walk = grocery?.lateWalkMin;
+    if (walk == null || Math.round(walk) > groceryLimits.lateWalkMin) {
+      reasons.push(
+        `No store open until midnight or later is within a ${groceryLimits.lateWalkMin} min walk.`,
+      );
     }
   }
   return reasons;
@@ -217,6 +245,8 @@ export function scoreAreas(
   constraintMode: ConstraintMode,
   graph: GraphIndex,
   sortMode: "score" | "rentPerBed",
+  groceryById: Map<string, GrocerySummary>,
+  groceryLimits: GroceryLimits,
 ): AreaScore[] {
   const geometryById = new Map(
     geometry.features.map((feature) => [feature.properties.id, feature.geometry]),
@@ -253,6 +283,7 @@ export function scoreAreas(
     }));
     const rentMonthly = area.rent[flatSize]?.median ?? null;
     const rentPerBed = rentMonthly == null ? null : rentMonthly / beds;
+    const grocery = groceryById.get(area.id) ?? null;
     const exclusionReasons = applyLimits(
       pois,
       poiJourneys,
@@ -261,6 +292,8 @@ export function scoreAreas(
       rentPerBed,
       maxRent,
       maxPerBed,
+      grocery,
+      groceryLimits,
     );
     const proximity = proximityRaw(poiJourneys, pois);
     const wellbeing = wellbeingNorms ? wellbeingRaw(area, wellbeingNorms) : null;
@@ -291,6 +324,12 @@ export function scoreAreas(
         normalised: transitNorm(area.ptal.averageIndex),
         weight: weights.transit,
       },
+      {
+        id: "grocery",
+        raw: grocery?.index ?? null,
+        normalised: grocery ? grocery.index / 100 : null,
+        weight: weights.grocery,
+      },
     ];
     return {
       kind: "borough" as const,
@@ -306,7 +345,11 @@ export function scoreAreas(
       poiJourneys,
       rentMonthly,
       rentPerBed,
+      rentPerBedLow: null,
+      rentPerBedHigh: null,
+      rentConfidence: null,
       rentLabel: "Official ONS borough median rent",
+      grocery,
     };
   });
 
@@ -326,6 +369,8 @@ export function scoreStations(
   graph: GraphIndex,
   accessMinutes: number,
   sortMode: "score" | "rentPerBed",
+  groceryById: Map<string, GrocerySummary>,
+  groceryLimits: GroceryLimits,
 ): AreaScore[] {
   const areaById = new Map(areas.map((area) => [area.id, area]));
   const searches = pois.map((poi) => searchFromPoi(poi, graph));
@@ -362,6 +407,7 @@ export function scoreStations(
     const rent = station.rent[flatSize];
     const rentMonthly = rent?.monthly ?? null;
     const rentPerBed = rent?.perBed ?? null;
+    const grocery = groceryById.get(station.id) ?? null;
     const exclusionReasons = applyLimits(
       pois,
       poiJourneys,
@@ -370,6 +416,8 @@ export function scoreStations(
       rentPerBed,
       maxRent,
       maxPerBed,
+      grocery,
+      groceryLimits,
     );
     const proximity = proximityRaw(poiJourneys, pois);
     const wellbeing = wellbeingNorms ? wellbeingRaw(area, wellbeingNorms) : null;
@@ -400,6 +448,12 @@ export function scoreStations(
         normalised: transitNorm(station.lineCount),
         weight: weights.transit,
       },
+      {
+        id: "grocery",
+        raw: grocery?.index ?? null,
+        normalised: grocery ? grocery.index / 100 : null,
+        weight: weights.grocery,
+      },
     ];
     return {
       kind: "station" as const,
@@ -415,7 +469,11 @@ export function scoreStations(
       poiJourneys,
       rentMonthly,
       rentPerBed,
+      rentPerBedLow: rent?.perBedQ1 ?? null,
+      rentPerBedHigh: rent?.perBedQ3 ?? null,
+      rentConfidence: rent?.confidence ?? null,
       rentLabel: rent?.label ?? "Rent is not published for this station.",
+      grocery,
     };
   });
 
