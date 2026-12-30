@@ -11,16 +11,19 @@ import {
 import type { GroceryStore } from "../city/grocerySchema";
 import type { BoroughGeometry, CityBundle, StationRecord } from "../city/schema";
 import { activeScoreRange, formatScore, scoreColour, scoreHeight } from "../scoring/colour";
-import { CLOSE_COLOURS, closeBand, todayHours } from "../scoring/grocery";
+import { todayHours } from "../scoring/grocery";
+import { GROCERY_BRAND_ORDER, brandById, groceryBrand } from "../scoring/groceryBrand";
+import type { RentMarker } from "../scoring/rentListings";
 import { haversineKm } from "../scoring/geo";
 import { buildRims } from "../scoring/rims";
 import type { AreaScore } from "../scoring/score";
-import { buildVoronoiZones, nearestOpenStation, paintZones } from "../scoring/zones";
+import { nearestOpenStation, paintZones, type ZoneCollection } from "../scoring/zones";
 import type { DimensionMode, Poi, ViewMode } from "../state/types";
 
 interface MapViewProps {
   city: CityBundle;
   geometry: BoroughGeometry;
+  zones: ZoneCollection;
   stations: StationRecord[];
   stores: GroceryStore[];
   scores: AreaScore[];
@@ -32,6 +35,11 @@ interface MapViewProps {
   showBoundaries: boolean;
   showStationDots: boolean;
   showGroceries: boolean;
+  rentMarkers: RentMarker[];
+  rentRadius: GeoJSON.FeatureCollection | null;
+  overlayFitKey: string;
+  selectedStoreId: string | null;
+  hoverStoreId: string | null;
   dimension: DimensionMode;
   focusMode: "results" | "london";
   focusNonce: number;
@@ -57,6 +65,8 @@ interface MapViewProps {
   onHighlightLine: (id: string | null) => void;
   onHoverLine: (id: string | null) => void;
   onSelectHub: (id: string | null) => void;
+  onSelectStore: (id: string) => void;
+  onHoverStore: (id: string | null) => void;
 }
 
 const BASE_STYLE = {
@@ -129,6 +139,7 @@ function setVisible(map: MapLibreMap, id: string, visible: boolean) {
 export default function MapView({
   city,
   geometry,
+  zones,
   stations,
   stores,
   scores,
@@ -140,6 +151,11 @@ export default function MapView({
   showBoundaries,
   showStationDots,
   showGroceries,
+  rentMarkers,
+  rentRadius,
+  overlayFitKey,
+  selectedStoreId,
+  hoverStoreId,
   dimension,
   focusMode,
   focusNonce,
@@ -165,11 +181,15 @@ export default function MapView({
   onHighlightLine,
   onHoverLine,
   onSelectHub,
+  onSelectStore,
+  onHoverStore,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const popupRef = useRef<Popup | null>(null);
   const markersRef = useRef<Marker[]>([]);
+  const groceryMarkersRef = useRef<Marker[]>([]);
+  const rentMarkersRef = useRef<Marker[]>([]);
   const [ready, setReady] = useState(false);
   const [zoom, setZoom] = useState(city.city.defaultZoom);
   const [bounds, setBounds] = useState<[number, number, number, number] | null>(null);
@@ -185,6 +205,8 @@ export default function MapView({
     onHighlightLine,
     onHoverLine,
     onSelectHub,
+    onSelectStore,
+    onHoverStore,
   });
   const flowModeRef = useRef(flowMode);
 
@@ -201,28 +223,20 @@ export default function MapView({
     onHighlightLine,
     onHoverLine,
     onSelectHub,
+    onSelectStore,
+    onHoverStore,
   };
 
   const range = useMemo(() => activeScoreRange(scores), [scores]);
   const scoreById = useMemo(() => new Map(scores.map((row) => [row.id, row])), [scores]);
-  const [voronoi, setVoronoi] = useState<ReturnType<typeof buildVoronoiZones>>({
-    type: "FeatureCollection",
-    features: [],
-  });
-  useEffect(() => {
-    const handle = window.setTimeout(() => {
-      setVoronoi(buildVoronoiZones(stations, geometry));
-    }, 0);
-    return () => window.clearTimeout(handle);
-  }, [stations, geometry]);
   const paintedZones = useMemo(() => {
-    const painted = paintZones(voronoi, scoreById, range, selectedId, hoverId);
+    const painted = paintZones(zones, scoreById, range, selectedId, hoverId);
     if (!selectedId || view !== "stations") return painted;
     return {
       ...painted,
       features: painted.features.filter((feature) => feature.properties.id === selectedId),
     };
-  }, [voronoi, scoreById, range, selectedId, hoverId, view]);
+  }, [zones, scoreById, range, selectedId, hoverId, view]);
 
   const boroughData = useMemo<GeoJSON.FeatureCollection>(() => {
     return {
@@ -253,12 +267,12 @@ export default function MapView({
   const rimData = useMemo<GeoJSON.FeatureCollection>(() => {
     if (dimension === "2d") return emptyCollection();
     if (view === "boroughs") return buildRims(boroughData, 60);
-    const painted = paintZones(voronoi, scoreById, range, selectedId, null);
+    const painted = paintZones(zones, scoreById, range, selectedId, null);
     const shown = selectedId
       ? painted.features.filter((feature) => feature.properties.id === selectedId)
       : painted.features;
     return buildRims({ type: "FeatureCollection", features: shown } as unknown as GeoJSON.FeatureCollection, 35);
-  }, [dimension, view, boroughData, voronoi, scoreById, range, selectedId]);
+  }, [dimension, view, boroughData, zones, scoreById, range, selectedId]);
 
   const stationData = useMemo<GeoJSON.FeatureCollection>(() => {
     return {
@@ -319,8 +333,9 @@ export default function MapView({
           open24h: store.open24h,
           hours: todayHours(store),
           estimated: store.hoursEstimated,
-          closeBand: closeBand(store),
-          color: CLOSE_COLOURS[closeBand(store)],
+          fascia: store.fascia,
+          retailer: store.retailer,
+          brandId: groceryBrand(store.fascia, store.retailer).id,
         },
         geometry: { type: "Point" as const, coordinates: [store.lon, store.lat] },
       }));
@@ -383,6 +398,7 @@ export default function MapView({
       map.addSource("zones", { type: "geojson", data: emptyCollection() });
       map.addSource("stations", { type: "geojson", data: emptyCollection() });
       map.addSource("groceries", { type: "geojson", data: emptyCollection() });
+      map.addSource("rent-radius", { type: "geojson", data: emptyCollection() });
       map.addSource("routes", { type: "geojson", data: emptyCollection() });
       map.addSource("route-changes", { type: "geojson", data: emptyCollection() });
       map.addSource("flow-base", { type: "geojson", data: emptyCollection() });
@@ -674,14 +690,25 @@ export default function MapView({
         },
       });
       map.addLayer({
+        id: "rent-radius-line",
+        type: "line",
+        source: "rent-radius",
+        layout: { visibility: "none" },
+        paint: {
+          "line-color": "#1f6f7a",
+          "line-width": 2,
+          "line-opacity": 0.7,
+          "line-dasharray": [2, 1.5],
+        },
+      });
+      map.addLayer({
         id: "grocery-dots",
         type: "circle",
         source: "groceries",
+        layout: { visibility: "none" },
         paint: {
-          "circle-radius": ["case", ["==", ["get", "sizeClass"], "large"], 7, 4.5],
-          "circle-color": ["get", "color"],
-          "circle-stroke-color": "#ffffff",
-          "circle-stroke-width": 1.4,
+          "circle-radius": 1,
+          "circle-opacity": 0,
         },
       });
 
@@ -720,26 +747,6 @@ export default function MapView({
           popupRef.current?.remove();
         });
       }
-      map.on("click", "grocery-dots", (event) => {
-        const feature = event.features?.[0];
-        if (!feature || !popupRef.current) return;
-        const props = feature.properties ?? {};
-        const size = props.sizeClass === "large" ? "Large" : "Small";
-        const late = props.open24h ? " · 24 hours" : props.lateNight ? " · Late" : "";
-        const estimated = props.estimated ? " · Estimated hours" : "";
-        popupRef.current
-          .setLngLat(event.lngLat)
-          .setHTML(
-            `<strong>${props.name}</strong><br/>${size}${late}<br/>${props.hours}${estimated}`,
-          )
-          .addTo(map);
-      });
-      map.on("mouseenter", "grocery-dots", () => {
-        map.getCanvas().style.cursor = "pointer";
-      });
-      map.on("mouseleave", "grocery-dots", () => {
-        map.getCanvas().style.cursor = "";
-      });
       map.on("mousemove", "flow-edges", (event: MapLayerMouseEvent) => {
         if (!flowModeRef.current) return;
         const stationHits = map.queryRenderedFeatures(event.point, {
@@ -842,6 +849,10 @@ export default function MapView({
       setReady(false);
       markersRef.current.forEach((marker) => marker.remove());
       markersRef.current = [];
+      groceryMarkersRef.current.forEach((marker) => marker.remove());
+      groceryMarkersRef.current = [];
+      rentMarkersRef.current.forEach((marker) => marker.remove());
+      rentMarkersRef.current = [];
       popupRef.current?.remove();
       map.remove();
       mapRef.current = null;
@@ -855,6 +866,7 @@ export default function MapView({
     setSource(map, "zones", paintedZones as unknown as GeoJSON.FeatureCollection);
     setSource(map, "stations", stationData);
     setSource(map, "groceries", groceryData);
+    setSource(map, "rent-radius", rentRadius ?? emptyCollection());
     setSource(map, "routes", routes);
     setSource(map, "route-changes", routeChanges);
     setSource(map, "flow-base", flowBase);
@@ -974,7 +986,9 @@ export default function MapView({
       map.setPaintProperty("flow-base", "line-color", flowMode ? "#5b6b76" : "#c5ced3");
       map.setPaintProperty("flow-base", "line-opacity", highlight ? 0.16 : 0.42);
     }
-    setVisible(map, "grocery-dots", showGroceries);
+    setVisible(map, "grocery-dots", false);
+    setVisible(map, "rent-radius-line", Boolean(rentRadius));
+    if (map.getLayer("rent-radius-line")) map.moveLayer("rent-radius-line");
     setVisible(map, "route-casing", routes.features.length > 0);
     setVisible(map, "route-solid", routes.features.length > 0);
     setVisible(map, "route-dash", routes.features.length > 0);
@@ -986,6 +1000,7 @@ export default function MapView({
     paintedZones,
     stationData,
     groceryData,
+    rentRadius,
     routes,
     routeChanges,
     flowEdges,
@@ -1002,6 +1017,146 @@ export default function MapView({
     selectedId,
     ready,
   ]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    groceryMarkersRef.current.forEach((marker) => marker.remove());
+    groceryMarkersRef.current = [];
+    if (!map || !ready || !showGroceries) return;
+    const features = groceryData.features
+      .map((feature) => {
+        const coords = feature.geometry.type === "Point" ? feature.geometry.coordinates : null;
+        if (!coords) return null;
+        return {
+          id: String(feature.properties?.id ?? ""),
+          name: String(feature.properties?.name ?? ""),
+          sizeClass: feature.properties?.sizeClass === "large" ? "large" : "small",
+          brandId: String(feature.properties?.brandId ?? "other"),
+          hours: String(feature.properties?.hours ?? ""),
+          estimated: Boolean(feature.properties?.estimated),
+          lon: coords[0],
+          lat: coords[1],
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => Boolean(item?.id));
+    features.sort((a, b) => Number(a.sizeClass === "large") - Number(b.sizeClass === "large"));
+    const placed: Array<{ x: number; y: number; r: number }> = [];
+    groceryMarkersRef.current = features.map((store) => {
+      const brand = brandById(store.brandId);
+      const radius = store.sizeClass === "large" ? 14 : 10;
+      const point = map.project([store.lon, store.lat]);
+      let x = point.x;
+      let y = point.y;
+      for (let step = 0; step < 16; step += 1) {
+        const hit = placed.some((other) => Math.hypot(other.x - x, other.y - y) < other.r + radius + 2);
+        if (!hit) break;
+        const angle = step * 0.85;
+        const dist = radius + 8 + step * 3;
+        x = point.x + Math.cos(angle) * dist;
+        y = point.y + Math.sin(angle) * dist;
+      }
+      placed.push({ x, y, r: radius });
+      const element = document.createElement("button");
+      element.type = "button";
+      element.className = [
+        "grocery-marker",
+        store.sizeClass,
+        store.id === selectedStoreId || store.id === hoverStoreId ? "hot" : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      element.textContent = brand.letter;
+      element.title = `${store.name} · ${store.hours}${store.estimated ? " · Estimated hours" : ""}`;
+      element.style.background = brand.fill;
+      element.style.color = brand.ink;
+      element.style.borderColor = brand.ring;
+      element.setAttribute("aria-label", store.name);
+      element.addEventListener("click", (event) => {
+        event.stopPropagation();
+        if (!selectedId) {
+          popupRef.current
+            ?.setLngLat([store.lon, store.lat])
+            .setHTML(`<strong>${store.name}</strong><br/>${store.hours}`)
+            .addTo(map);
+          return;
+        }
+        callbacks.current.onSelectStore(store.id);
+      });
+      element.addEventListener("mouseenter", () => callbacks.current.onHoverStore(store.id));
+      element.addEventListener("mouseleave", () => callbacks.current.onHoverStore(null));
+      return new Marker({ element, anchor: "center", offset: [x - point.x, y - point.y] })
+        .setLngLat([store.lon, store.lat])
+        .addTo(map);
+    });
+    return () => {
+      groceryMarkersRef.current.forEach((marker) => marker.remove());
+      groceryMarkersRef.current = [];
+    };
+  }, [groceryData, hoverStoreId, ready, selectedId, selectedStoreId, showGroceries, zoom]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    rentMarkersRef.current.forEach((marker) => marker.remove());
+    rentMarkersRef.current = [];
+    if (!map || !ready || !rentMarkers.length) return;
+    const placed: Array<{ x: number; y: number; rx: number; ry: number }> = [];
+    rentMarkersRef.current = rentMarkers.map((item) => {
+      const rx = item.kind === "district" ? 74 : Math.max(22, item.label.length * 4.2 + 8);
+      const ry = item.kind === "district" ? 18 : 12;
+      const point = map.project([item.lon, item.lat]);
+      let x = point.x;
+      let y = point.y;
+      for (let step = 0; step < 18; step += 1) {
+        const hit = placed.some(
+          (other) => Math.abs(other.x - x) < other.rx + rx + 3 && Math.abs(other.y - y) < other.ry + ry + 3,
+        );
+        if (!hit) break;
+        const angle = step * 0.9;
+        const dist = 16 + step * 8;
+        x = point.x + Math.cos(angle) * dist;
+        y = point.y + Math.sin(angle) * dist;
+      }
+      placed.push({ x, y, rx, ry });
+      const element = document.createElement("button");
+      element.type = "button";
+      element.className = `rent-pill ${item.kind}`;
+      element.textContent = item.label;
+      element.title = item.title;
+      element.style.background = item.colour;
+      element.setAttribute("aria-label", item.title);
+      element.addEventListener("click", (event) => {
+        event.stopPropagation();
+        popupRef.current?.setLngLat([item.lon, item.lat]).setHTML(item.title).addTo(map);
+      });
+      return new Marker({ element, anchor: "center", offset: [x - point.x, y - point.y] })
+        .setLngLat([item.lon, item.lat])
+        .addTo(map);
+    });
+    return () => {
+      rentMarkersRef.current.forEach((marker) => marker.remove());
+      rentMarkersRef.current = [];
+    };
+  }, [ready, rentMarkers, zoom]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready || !selectedId || !overlayFitKey) return;
+    const row = scoresRef.current.find((item) => item.id === selectedId);
+    if (!row) return;
+    const center: [number, number] = row.station
+      ? [row.station.lon, row.station.lat]
+      : row.area.centroid;
+    const radiusKm = overlayFitKey.startsWith("rent") ? 0.9 : 1.3;
+    const latPad = radiusKm / 111.32;
+    const lonPad = radiusKm / (111.32 * Math.cos((center[1] * Math.PI) / 180));
+    map.fitBounds(
+      [
+        [center[0] - lonPad, center[1] - latPad],
+        [center[0] + lonPad, center[1] + latPad],
+      ],
+      { padding: { top: 72, bottom: 48, left: 36, right: 36 }, duration: 600, maxZoom: 14.4 },
+    );
+  }, [overlayFitKey, ready, selectedId]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1209,23 +1364,38 @@ export default function MapView({
           </div>
         ) : null}
         {showGroceries ? (
+          <div className="legend-keys grocery-legend">
+            {GROCERY_BRAND_ORDER.filter((id) =>
+              groceryData.features.some((feature) => feature.properties?.brandId === id),
+            ).map((id) => {
+              const brand = brandById(id);
+              return (
+                <span key={id}>
+                  <i
+                    className="brand-badge small"
+                    style={{ background: brand.fill, color: brand.ink, borderColor: brand.ring }}
+                  >
+                    {brand.letter}
+                  </i>
+                  {brand.name}
+                </span>
+              );
+            })}
+            <span>
+              <i className="brand-badge large legend-size"> </i>
+              Big store
+            </span>
+            <span>
+              <i className="brand-badge small legend-size"> </i>
+              Small store
+            </span>
+          </div>
+        ) : null}
+        {rentRadius ? (
           <div className="legend-keys">
-            <span>
-              <i className="swatch close-24" /> Open 24 hours
-            </span>
-            <span>
-              <i className="swatch close-midnight" /> Open past midnight
-            </span>
-            <span>
-              <i className="swatch close-11" /> Open until 11pm
-            </span>
-            <span>
-              <i className="swatch close-10" /> Open until 10pm
-            </span>
-            <span>
-              <i className="swatch close-early" /> Closes earlier
-            </span>
-            <span>Large markers are big stores. Small markers are small stores.</span>
+            <span>Price pills show rent per bed. Green is cheaper. Red is dearer.</span>
+            <span>A dashed pill marks a postcode location. A dashed area mark is a district centroid.</span>
+            <span>The dashed ring is the listing search radius.</span>
           </div>
         ) : null}
         {dimension === "3d" ? <div className="legend-note">Height = score</div> : null}

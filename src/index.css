@@ -448,13 +448,17 @@ select {
 }
 
 .poi {
-  border: 1px solid var(--line);
+  border: 2px solid var(--brick);
   border-radius: 12px;
   margin-top: 10px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 44px;
   overflow: hidden;
   background: #fff;
+}
+
+.poi.off {
+  border-color: #9aa6ac;
 }
 
 .poi-body {
@@ -469,7 +473,7 @@ select {
 
 .poi-check {
   border: 0;
-  border-left: 1px solid var(--line);
+  border-left: 1px solid rgba(22, 48, 56, 0.12);
   background: #fff;
   color: #fff;
   cursor: pointer;
@@ -491,6 +495,28 @@ select {
 .poi-check[aria-checked="true"] {
   background: var(--brick);
   border-left-color: var(--brick);
+}
+
+.poi .priority-head {
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.poi .priority-rank {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--brick);
+  color: #fff;
+  font-size: 17px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  line-height: 1;
+}
+
+.poi.off .priority-rank {
+  background: #9aa6ac;
 }
 
 .poi-check svg {
@@ -520,6 +546,54 @@ select {
   border-top: 1px solid var(--line);
   padding-top: 10px;
   margin-top: 10px;
+  cursor: pointer;
+}
+
+.itinerary-card:focus-visible {
+  outline: 2px solid var(--brick);
+  outline-offset: 2px;
+}
+
+.itinerary-layout {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 4px;
+  align-items: start;
+}
+
+.itinerary-disclose,
+.itinerary-disclose-spacer {
+  width: 28px;
+  height: 28px;
+}
+
+.itinerary-disclose {
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  padding: 0;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.itinerary-disclose svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  transition: transform 0.15s ease;
+}
+
+.itinerary-disclose.open svg {
+  transform: rotate(90deg);
+}
+
+.itinerary-disclose:focus-visible {
+  outline: 2px solid var(--brick);
+  outline-offset: 1px;
 }
 
 .itinerary-head {
@@ -1452,4 +1526,167 @@ select {
   to {
     transform: rotate(360deg);
   }
+}
+
+.grocery-stats {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+
+.hours-axis {
+  display: flex;
+  justify-content: space-between;
+  margin: 4px 0 2px 36px;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.store-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  cursor: pointer;
+  border-radius: 8px;
+  padding: 6px 4px;
+}
+
+.store-row.active {
+  background: #e7f3f5;
+  outline: 2px solid var(--brick);
+}
+
+.store-title {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.store-title strong {
+  font-size: 13px;
+}
+
+.store-hours {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.hours-bar {
+  position: relative;
+  height: 12px;
+  margin-top: 6px;
+  border-radius: 999px;
+  background: #e6eef1;
+  overflow: hidden;
+}
+
+.hours-bar i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+
+.hours-bar.estimated i {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.55) 0 3px,
+    transparent 3px 6px
+  ) !important;
+}
+
+.hours-bar b {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  margin-left: -1px;
+  background: #163038;
+}
+
+.brand-badge {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  display: inline-grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+.brand-badge.small {
+  width: 22px;
+  height: 22px;
+  font-size: 10px;
+}
+
+.brand-badge.legend-size {
+  background: #94a3b8;
+  border-color: #fff;
+}
+
+.grocery-marker {
+  border-radius: 50%;
+  border: 2px solid #fff;
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  line-height: 1;
+  padding: 0;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(16, 38, 44, 0.35);
+}
+
+.grocery-marker.large {
+  width: 28px;
+  height: 28px;
+  font-size: 13px;
+}
+
+.grocery-marker.small {
+  width: 20px;
+  height: 20px;
+  font-size: 10px;
+}
+
+.grocery-marker.hot {
+  outline: 3px solid #163038;
+  z-index: 2;
+}
+
+.rent-pill {
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  border-radius: 999px;
+  color: #10262c;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  padding: 4px 6px;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(16, 38, 44, 0.28);
+  white-space: nowrap;
+}
+
+.rent-pill.cluster,
+.rent-pill.postcode {
+  border-style: dashed;
+}
+
+.rent-pill.district {
+  border: 2px dashed #163038;
+  border-radius: 8px;
+  background: #fff !important;
+  color: #163038;
+  max-width: 148px;
+  white-space: normal;
+  text-align: center;
+}
+
+.maplibregl-marker {
+  z-index: 3;
 }

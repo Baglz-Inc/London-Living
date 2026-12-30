@@ -33,7 +33,7 @@ export function starterState(
 ): AppState {
   const preset = PRESETS.find((item) => item.id === DEFAULT_PRESET_ID) ?? PRESETS[0];
   return {
-    flatSize: preset.flatSize ?? "twoBed",
+    flatSize: preset.flatSize ?? "threeBed",
     maxRent: null,
     maxPerBed: preset.maxPerBed ?? null,
     factorOrder: [...preset.factorOrder],

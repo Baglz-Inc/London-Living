@@ -97,6 +97,101 @@ function walkMinutes(graph: GraphIndex, fromId: string, toId: string): number | 
   return edge?.minutes ?? null;
 }
 
+function lineNeighbours(
+  graph: GraphIndex,
+  stationId: string,
+  line: string,
+  pattern: string,
+): string[] {
+  const found = new Set<string>();
+  for (const edge of graph.ride.get(stationId) ?? []) {
+    if (edge.line === line && edge.pattern === pattern) found.add(edge.to);
+  }
+  for (const [fromId, edges] of graph.ride) {
+    for (const edge of edges) {
+      if (edge.to === stationId && edge.line === line && edge.pattern === pattern) {
+        found.add(fromId);
+      }
+    }
+  }
+  // The bundled Northern graph joins King's Cross to Euston. The Bank branch
+  // runs from King's Cross to Camden Town and does not serve Euston.
+  if (line === "northern") {
+    if (stationId === "euston") found.delete("king-s-cross-st-pancras");
+    if (stationId === "king-s-cross-st-pancras") {
+      found.delete("euston");
+      found.add("camden-town");
+    }
+    if (stationId === "camden-town") found.add("king-s-cross-st-pancras");
+  }
+  return [...found];
+}
+
+function keepsDirection(graph: GraphIndex, previousId: string, currentId: string, nextId: string): boolean {
+  const previous = graph.nodes.get(previousId);
+  const current = graph.nodes.get(currentId);
+  const next = graph.nodes.get(nextId);
+  if (!previous || !current || !next) return true;
+  const inX = current.lon - previous.lon;
+  const inY = current.lat - previous.lat;
+  const outX = next.lon - current.lon;
+  const outY = next.lat - current.lat;
+  const scale = Math.hypot(inX, inY) * Math.hypot(outX, outY);
+  if (scale < 1e-12) return true;
+  return (inX * outX + inY * outY) / scale > -0.35;
+}
+
+function forwardNeighbours(
+  graph: GraphIndex,
+  previousId: string,
+  currentId: string,
+  line: string,
+  pattern: string,
+): string[] {
+  return lineNeighbours(graph, currentId, line, pattern).filter(
+    (id) => id !== previousId && keepsDirection(graph, previousId, currentId, id),
+  );
+}
+
+function forwardTermini(
+  graph: GraphIndex,
+  startId: string,
+  blockedId: string,
+  line: string,
+  pattern: string,
+): string[] {
+  const termini = new Set<string>();
+  const stack: Array<{ id: string; prev: string }> = [{ id: startId, prev: blockedId }];
+  const seen = new Set<string>([`${startId}|${blockedId}`]);
+  while (stack.length) {
+    const current = stack.pop();
+    if (!current) break;
+    const next = forwardNeighbours(graph, current.prev, current.id, line, pattern);
+    if (!next.length) {
+      termini.add(current.id);
+      continue;
+    }
+    for (const id of next) {
+      const key = `${id}|${current.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      stack.push({ id, prev: current.id });
+    }
+  }
+  return [...termini];
+}
+
+function terminusLabel(graph: GraphIndex, termini: string[], alightId: string): string | null {
+  const names = [...new Set(termini)]
+    .filter((id) => id !== alightId)
+    .map((id) => nodeName(graph, id))
+    .sort((a, b) => a.localeCompare(b));
+  if (!names.length || names.length > 3) return null;
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} or ${names[1]}`;
+  return `${names[0]}, ${names[1]} or ${names[2]}`;
+}
+
 function terminusName(
   graph: GraphIndex,
   fromId: string,
@@ -104,20 +199,35 @@ function terminusName(
   line: string,
   pattern: string,
 ): string | null {
-  let previous = fromId;
-  let cursor = toId;
-  const seen = new Set<string>([cursor]);
+  const forward = forwardNeighbours(graph, fromId, toId, line, pattern);
+  if (forward.length !== 1) {
+    if (!forward.length) return null;
+    const termini = new Set<string>();
+    for (const id of forward) {
+      for (const terminus of forwardTermini(graph, id, toId, line, pattern)) termini.add(terminus);
+    }
+    return terminusLabel(graph, [...termini], toId);
+  }
+  let previous = toId;
+  let cursor = forward[0];
+  const seen = new Set<string>([toId, cursor]);
   for (let hop = 0; hop < 90; hop += 1) {
-    const options = (graph.ride.get(cursor) ?? []).filter(
-      (edge) => edge.pattern === pattern && edge.line === line && edge.to !== previous && !seen.has(edge.to),
+    const options = forwardNeighbours(graph, previous, cursor, line, pattern).filter(
+      (id) => !seen.has(id),
     );
-    if (options.length !== 1) break;
+    if (options.length !== 1) {
+      const termini = new Set<string>();
+      if (!options.length) termini.add(cursor);
+      for (const id of options) {
+        for (const terminus of forwardTermini(graph, id, cursor, line, pattern)) termini.add(terminus);
+      }
+      return terminusLabel(graph, [...termini], toId);
+    }
     previous = cursor;
-    cursor = options[0].to;
+    cursor = options[0];
     seen.add(cursor);
   }
-  if (cursor === toId) return null;
-  return nodeName(graph, cursor);
+  return null;
 }
 
 function routeKm(route: StreetRoute | undefined, fallback: number): number {

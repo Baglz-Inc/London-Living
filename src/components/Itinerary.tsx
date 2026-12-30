@@ -89,7 +89,7 @@ function Timeline({
       >
         <span className="itinerary-dot" />
         <div>
-          <strong>{originName}</strong>
+          <strong>Near {originName}</strong>
           <span className="muted">Start</span>
         </div>
       </li>
@@ -200,6 +200,7 @@ export default function ItineraryCard({
   limitMin,
   originName,
   expanded,
+  stepsId,
   onToggle,
   onOpenPlace,
   onHoverStation,
@@ -209,55 +210,88 @@ export default function ItineraryCard({
   limitMin: number | null;
   originName: string;
   expanded: boolean;
+  stepsId: string;
   onToggle?: () => void;
   onOpenPlace?: () => void;
   onHoverStation: (id: string | null) => void;
 }) {
   const pass = limitMin == null || Math.round(itinerary.totalMinutes) <= limitMin;
+  const canExpand = itinerary.mode === "transit";
+  const openPlace = () => onOpenPlace?.();
   return (
-    <article className="itinerary-card">
-      <header className="itinerary-head">
-        <div>
-          <strong>{destination}</strong>
-          <div className="itinerary-meta">
-            <span className="itinerary-mode">
-              <ModeGlyph mode={itinerary.mode} />
-            </span>
-            <span>
-              {itinerary.changes === 0
-                ? "No changes"
-                : `${itinerary.changes} change${itinerary.changes === 1 ? "" : "s"}`}
-            </span>
-            <span className={`limit-badge ${pass ? "pass" : "fail"}`} title={itinerary.sourceNote}>
-              {limitMin == null ? "No limit" : pass ? `Pass · ${limitMin} min` : `Over · ${limitMin} min`}
-            </span>
-          </div>
-        </div>
-        <div className="itinerary-total">
-          <b>{Math.round(itinerary.totalMinutes)}</b>
-          <span>min</span>
-        </div>
-      </header>
-      <SummaryStrip itinerary={itinerary} />
-      {expanded ? (
-        <Timeline
-          itinerary={itinerary}
-          originName={originName}
-          destinationName={destination}
-          onHoverStation={onHoverStation}
-        />
-      ) : null}
-      <div className="itinerary-actions">
-        {onToggle ? (
-          <button type="button" className="ghost" onClick={onToggle}>
-            {expanded ? "Hide steps" : "Show steps"}
+    <article
+      className="itinerary-card"
+      role="button"
+      tabIndex={0}
+      aria-label={`Open ${destination} routes`}
+      onClick={openPlace}
+      onKeyDown={(event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        if (event.target !== event.currentTarget) return;
+        event.preventDefault();
+        openPlace();
+      }}
+    >
+      <div className="itinerary-layout">
+        {canExpand ? (
+          <button
+            type="button"
+            className={`itinerary-disclose${expanded ? " open" : ""}`}
+            aria-expanded={expanded}
+            aria-controls={stepsId}
+            aria-label={expanded ? `Hide ${destination} steps` : `Show ${destination} steps`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggle?.();
+            }}
+            onKeyDown={(event) => event.stopPropagation()}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M9 6l6 6-6 6" />
+            </svg>
           </button>
-        ) : null}
-        {onOpenPlace ? (
-          <button type="button" className="ghost" onClick={onOpenPlace}>
-            Open {destination}
-          </button>
-        ) : null}
+        ) : (
+          <span className="itinerary-disclose-spacer" aria-hidden="true" />
+        )}
+        <div className="itinerary-body">
+          <header className="itinerary-head">
+            <div>
+              <strong>{destination}</strong>
+              <div className="itinerary-meta">
+                <span className="itinerary-mode">
+                  <ModeGlyph mode={itinerary.mode} />
+                </span>
+                <span>
+                  {itinerary.changes === 0
+                    ? "No changes"
+                    : `${itinerary.changes} change${itinerary.changes === 1 ? "" : "s"}`}
+                </span>
+                <span className={`limit-badge ${pass ? "pass" : "fail"}`} title={itinerary.sourceNote}>
+                  {limitMin == null ? "No limit" : pass ? `Pass · ${limitMin} min` : `Over · ${limitMin} min`}
+                </span>
+              </div>
+            </div>
+            <div className="itinerary-total">
+              <b>{Math.round(itinerary.totalMinutes)}</b>
+              <span>min</span>
+            </div>
+          </header>
+          <SummaryStrip itinerary={itinerary} />
+          {canExpand && expanded ? (
+            <div
+              id={stepsId}
+              onClick={(event) => event.stopPropagation()}
+              onKeyDown={(event) => event.stopPropagation()}
+            >
+              <Timeline
+                itinerary={itinerary}
+                originName={originName}
+                destinationName={destination}
+                onHoverStation={onHoverStation}
+              />
+            </div>
+          ) : null}
+        </div>
       </div>
     </article>
   );

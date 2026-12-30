@@ -5,7 +5,7 @@ export interface NearbyStore {
   store: GroceryStore;
   metres: number;
   walkMin: number;
-  ring: "400 m" | "800 m";
+  ring: "400 m" | "800 m" | "1.2 km";
 }
 
 export interface GrocerySummary {
@@ -31,11 +31,59 @@ function decay(minutes: number | null, scale: number): number {
   return 1 / (1 + minutes / scale);
 }
 
+const LONDON = "Europe/London";
+
+export function londonParts(now = new Date()): {
+  weekday: number;
+  minutes: number;
+} {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: LONDON,
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(now);
+  const weekdayName = parts.find((part) => part.type === "weekday")?.value ?? "Mon";
+  const hour = Number(parts.find((part) => part.type === "hour")?.value ?? "0");
+  const minute = Number(parts.find((part) => part.type === "minute")?.value ?? "0");
+  const weekday = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(weekdayName);
+  return { weekday: weekday < 0 ? 0 : weekday, minutes: hour * 60 + minute };
+}
+
+function closeMinute(open: number, close: number): number {
+  if (close === 0 && open > 0) return 24 * 60;
+  if (close < open) return close + 24 * 60;
+  return close;
+}
+
 export function todayHours(store: GroceryStore, now = new Date()): string {
-  const mondayIndex = (now.getDay() + 6) % 7;
-  const day = store.week[mondayIndex];
+  const day = store.week[londonParts(now).weekday];
+  if (store.open24h) return "Open 24 hours";
   if (!day || day.closed) return "Closed today";
   return day.label;
+}
+
+export interface HourSegment {
+  start: number;
+  end: number;
+}
+
+export function todayOpenSegments(store: GroceryStore, now = new Date()): HourSegment[] {
+  if (store.open24h) return [{ start: 0, end: 24 * 60 }];
+  const { weekday } = londonParts(now);
+  const segments: HourSegment[] = [];
+  const yesterday = store.week[(weekday + 6) % 7];
+  if (yesterday && !yesterday.closed && yesterday.open != null && yesterday.close != null) {
+    const end = closeMinute(yesterday.open, yesterday.close);
+    if (end > 24 * 60) segments.push({ start: 0, end: Math.min(24 * 60, end - 24 * 60) });
+  }
+  const today = store.week[weekday];
+  if (today && !today.closed && today.open != null && today.close != null) {
+    const end = closeMinute(today.open, today.close);
+    segments.push({ start: today.open, end: Math.min(24 * 60, end) });
+  }
+  return segments.filter((segment) => segment.end > segment.start);
 }
 
 export type CloseBand = "h24" | "midnight" | "late11" | "late10" | "early" | "closed";
@@ -51,16 +99,14 @@ export const CLOSE_COLOURS: Record<CloseBand, string> = {
 
 export function todayCloseMinutes(store: GroceryStore, now = new Date()): number | null {
   if (store.open24h) return 24 * 60;
-  const mondayIndex = (now.getDay() + 6) % 7;
-  const day = store.week[mondayIndex];
+  const day = store.week[londonParts(now).weekday];
   if (!day || day.closed || day.close == null) return null;
   return day.close;
 }
 
 export function closeBand(store: GroceryStore, now = new Date()): CloseBand {
   if (store.open24h) return "h24";
-  const mondayIndex = (now.getDay() + 6) % 7;
-  const day = store.week[mondayIndex];
+  const day = store.week[londonParts(now).weekday];
   if (!day || day.closed || day.close == null || day.open == null) return "closed";
   if (day.close > 24 * 60 || day.close < day.open) return "midnight";
   if (day.close >= 23 * 60) return "late11";
@@ -76,7 +122,7 @@ export function closeTimeLabel(store: GroceryStore, now = new Date()): string {
   const hour = Math.floor(minutes / 60);
   const minute = minutes % 60;
   const stamp = `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
-  return close > 24 * 60 || close < (store.week[(now.getDay() + 6) % 7]?.open ?? 0)
+  return close > 24 * 60 || close < (store.week[londonParts(now).weekday]?.open ?? 0)
     ? `Closes ${stamp} after midnight`
     : `Closes ${stamp}`;
 }

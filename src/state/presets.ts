@@ -32,7 +32,7 @@ export const PRESETS: Preset[] = [
       "wellbeing",
     ],
     factorOff: [],
-    flatSize: "twoBed",
+    flatSize: "threeBed",
     maxRent: null,
     maxPerBed: 1500,
     largeWalkMin: null,

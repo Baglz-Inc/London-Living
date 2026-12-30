@@ -28,6 +28,14 @@ import { placeNameMatches } from "./scoring/nameSearch";
 import { haversineKm } from "./scoring/geo";
 import { clearlyOverLimit } from "./scoring/visibleModes";
 import { summariseGroceries, type GrocerySummary } from "./scoring/grocery";
+import {
+  decodeListings,
+  listingsForStation,
+  radiusPolygon,
+  rentMarkers,
+  type RentListing,
+  type RentListingBundle,
+} from "./scoring/rentListings";
 import { derivedFactorWeights, moveItem, rocPercent } from "./scoring/priority";
 import { applyScoreLimits, scoreAreas, scoreStations, type AreaScore } from "./scoring/score";
 import {
@@ -37,6 +45,7 @@ import {
   type StreetRoute,
 } from "./scoring/streetRoute";
 import { buildGraphIndex, searchFromPoi, transitLegs, type SearchResult } from "./scoring/travel";
+import type { ZoneCollection } from "./scoring/zones";
 import { PRESETS, resolvePresetPois } from "./state/presets";
 import {
   FACTOR_LABELS,
@@ -62,6 +71,7 @@ function rentRangeLabel(row: AreaScore): string {
 export default function App() {
   const [city, setCity] = useState<CityBundle | null>(null);
   const [geometry, setGeometry] = useState<BoroughGeometry | null>(null);
+  const [zones, setZones] = useState<ZoneCollection | null>(null);
   const [stationsBundle, setStationsBundle] = useState<StationsBundle | null>(null);
   const [graphData, setGraphData] = useState<TransitGraph | null>(null);
   const [groceries, setGroceries] = useState<GroceryBundle | null>(null);
@@ -72,6 +82,11 @@ export default function App() {
   const [detailTab, setDetailTab] = useState<"routes" | "groceries" | "score" | "rent">(
     "routes",
   );
+  const [rentListings, setRentListings] = useState<RentListing[] | null>(null);
+  const [rentRadiusKm, setRentRadiusKm] = useState(0.8);
+  const [rentListingError, setRentListingError] = useState<string | null>(null);
+  const [selectedStoreId, setSelectedStoreId] = useState<string | null>(null);
+  const [hoverStoreId, setHoverStoreId] = useState<string | null>(null);
   const [routePoiId, setRoutePoiId] = useState("all");
   const [error, setError] = useState<string | null>(null);
   const [state, setState] = useState<AppState | null>(null);
@@ -125,6 +140,10 @@ export default function App() {
         if (!response.ok) throw new Error("The borough map file did not load.");
         return response.json() as Promise<BoroughGeometry>;
       }),
+      fetch("/data/london/zones.json").then((response) => {
+        if (!response.ok) throw new Error("The station zone file did not load.");
+        return response.json() as Promise<ZoneCollection>;
+      }),
       fetch("/data/london/stations.json").then((response) => {
         if (!response.ok) throw new Error("The station file did not load.");
         return response.json() as Promise<StationsBundle>;
@@ -147,9 +166,10 @@ export default function App() {
         response.ok ? (response.json() as Promise<BusGraph>) : null,
       ),
     ])
-      .then(([nextCity, nextGeometry, nextStations, nextGraph, nextGroceries, nextShapes, nextEdgeShapes, nextBuses]) => {
+      .then(([nextCity, nextGeometry, nextZones, nextStations, nextGraph, nextGroceries, nextShapes, nextEdgeShapes, nextBuses]) => {
         setCity(nextCity);
         setGeometry(nextGeometry);
+        setZones(nextZones);
         setStationsBundle(nextStations);
         setGraphData(nextGraph);
         setGroceries(nextGroceries);
@@ -320,6 +340,57 @@ export default function App() {
   ]);
 
   const selected = scores.find((row) => row.id === state?.selectedId) ?? null;
+  const groceryOverlay = Boolean(selected && detailTab === "groceries");
+  const rentOverlay = Boolean(selected?.station && detailTab === "rent");
+
+  useEffect(() => {
+    setSelectedStoreId(null);
+    setHoverStoreId(null);
+  }, [state?.selectedId]);
+
+  useEffect(() => {
+    if (detailTab !== "rent" || rentListings || rentListingError) return;
+    let cancelled = false;
+    fetch("/data/london/rent-listings.json")
+      .then((response) => {
+        if (!response.ok) throw new Error("The rent listing file did not load.");
+        return response.json() as Promise<RentListingBundle>;
+      })
+      .then((bundle) => {
+        if (cancelled) return;
+        setRentRadiusKm(bundle.radiusKm || 0.8);
+        setRentListings(decodeListings(bundle));
+      })
+      .catch((reason: unknown) => {
+        if (!cancelled) {
+          setRentListingError(reason instanceof Error ? reason.message : "The rent listing file did not load.");
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [detailTab, rentListings, rentListingError]);
+
+  const stationRentListings = useMemo(() => {
+    if (!rentOverlay || !selected?.station || !rentListings || !state) return [];
+    return listingsForStation(
+      rentListings,
+      selected.station.lon,
+      selected.station.lat,
+      state.flatSize,
+      rentRadiusKm,
+    );
+  }, [rentListings, rentOverlay, rentRadiusKm, selected, state]);
+
+  const stationRentMarkers = useMemo(
+    () => (rentOverlay ? rentMarkers(stationRentListings) : []),
+    [rentOverlay, stationRentListings],
+  );
+
+  const stationRentRadius = useMemo(() => {
+    if (!rentOverlay || !selected?.station) return null;
+    return radiusPolygon(selected.station.lon, selected.station.lat, rentRadiusKm);
+  }, [rentOverlay, rentRadiusKm, selected]);
   const compareRows = scores.filter((row) => state?.compareIds.includes(row.id));
 
   const focusSignature = state
@@ -799,7 +870,7 @@ export default function App() {
       </main>
     );
   }
-  if (!city || !geometry || !stationsBundle || !graphData || !groceries || !state || !weights) {
+  if (!city || !geometry || !zones || !stationsBundle || !graphData || !groceries || !state || !weights) {
     return (
       <main className="app">
         <p className="lede">Load London data…</p>
@@ -973,6 +1044,7 @@ export default function App() {
             <MapView
               city={city}
               geometry={geometry}
+              zones={zones}
               stations={stationsBundle.stations}
               stores={groceries.stores}
               scores={scores}
@@ -983,7 +1055,19 @@ export default function App() {
               view={state.view}
               showBoundaries={state.showBoundaries}
               showStationDots={state.showStationDots}
-              showGroceries={state.showGroceries || Boolean(state.selectedId)}
+              showGroceries={groceryOverlay}
+              rentMarkers={stationRentMarkers}
+              rentRadius={stationRentRadius}
+              overlayFitKey={
+                groceryOverlay ? `grocery:${selected?.id ?? ""}` : rentOverlay ? `rent:${selected?.id ?? ""}:${state.flatSize}` : ""
+              }
+              selectedStoreId={selectedStoreId}
+              hoverStoreId={hoverStoreId}
+              onSelectStore={(id) => {
+                setDetailTab("groceries");
+                setSelectedStoreId(id);
+              }}
+              onHoverStore={setHoverStoreId}
               dimension={state.dimension}
               focusMode={focusMode}
               focusNonce={focusNonce}
@@ -1132,6 +1216,20 @@ export default function App() {
               sources={[...city.sources, ...groceries.sources]}
               stations={stationsBundle.stations}
               groceryBuiltAt={groceries.builtAt}
+              groceryStores={groceries.stores}
+              rentMapCount={
+                detailTab !== "rent" || !selected.station
+                  ? null
+                  : rentListingError
+                    ? 0
+                    : rentListings
+                      ? stationRentListings.length
+                      : null
+              }
+              selectedStoreId={selectedStoreId}
+              hoverStoreId={hoverStoreId}
+              onSelectStore={setSelectedStoreId}
+              onHoverStore={setHoverStoreId}
               compareIds={state.compareIds}
               viewRows={scores}
               tab={detailTab}

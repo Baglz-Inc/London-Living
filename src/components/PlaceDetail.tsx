@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { CityBundle, FactorId, HomeSize, StationRecord } from "../city/schema";
 import ItineraryCard from "./Itinerary";
 import {
@@ -7,12 +7,17 @@ import {
   originNodeId,
 } from "../scoring/itinerary";
 import type { GraphIndex, SearchResult } from "../scoring/travel";
+import type { GroceryStore } from "../city/grocerySchema";
+import { haversineKm } from "../scoring/geo";
 import {
-  CLOSE_COLOURS,
   closeBand,
-  closeTimeLabel,
+  londonParts,
   todayHours,
+  todayOpenSegments,
+  walkMinutes,
+  type NearbyStore,
 } from "../scoring/grocery";
+import { groceryBrand } from "../scoring/groceryBrand";
 import type { AreaScore } from "../scoring/score";
 import {
   barPosition,
@@ -89,8 +94,14 @@ export default function PlaceDetail({
   sources,
   stations,
   groceryBuiltAt,
+  groceryStores,
+  rentMapCount,
   compareIds,
   tab,
+  selectedStoreId,
+  hoverStoreId,
+  onSelectStore,
+  onHoverStore,
   routePoiId,
   streetRoutes,
   graph,
@@ -114,8 +125,14 @@ export default function PlaceDetail({
   sources: CityBundle["sources"];
   stations: StationRecord[];
   groceryBuiltAt: string;
+  groceryStores: GroceryStore[];
+  rentMapCount: number | null;
   compareIds: string[];
   tab: DetailTab;
+  selectedStoreId: string | null;
+  hoverStoreId: string | null;
+  onSelectStore: (id: string) => void;
+  onHoverStore: (id: string | null) => void;
   routePoiId: string;
   streetRoutes: Record<string, StreetRoute>;
   graph: GraphIndex;
@@ -131,6 +148,8 @@ export default function PlaceDetail({
   const [openJourney, setOpenJourney] = useState<string | null>(null);
   const rent = row.station?.rent[flatSize];
   const [storeSort, setStoreSort] = useState<StoreSort>("walk");
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const storeRowRefs = useRef(new Map<string, HTMLDivElement>());
   const boroughStations = stations
     .filter((station) => station.boroughId === row.area.id)
     .map((station) => scores.find((item) => item.id === station.id))
@@ -142,8 +161,32 @@ export default function PlaceDetail({
       ? row.poiJourneys
       : row.poiJourneys.filter((item) => item.poiId === routePoiId);
 
+  useEffect(() => {
+    if (tab !== "groceries") return;
+    const timer = window.setInterval(() => setNowTick(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, [tab]);
+
+  useEffect(() => {
+    if (!selectedStoreId) return;
+    storeRowRefs.current.get(selectedStoreId)?.scrollIntoView({ block: "nearest" });
+  }, [selectedStoreId, tab]);
+
   const stores = useMemo(() => {
-    const list = [...(row.grocery?.stores ?? [])];
+    const origin = row.station
+      ? { lon: row.station.lon, lat: row.station.lat }
+      : { lon: row.area.centroid[0], lat: row.area.centroid[1] };
+    const list: NearbyStore[] = [];
+    for (const store of groceryStores) {
+      const metres = haversineKm(origin.lon, origin.lat, store.lon, store.lat) * 1000;
+      if (metres > 1200) continue;
+      list.push({
+        store,
+        metres,
+        walkMin: walkMinutes(metres),
+        ring: metres <= 400 ? "400 m" : metres <= 800 ? "800 m" : "1.2 km",
+      });
+    }
     list.sort((a, b) => {
       if (storeSort === "name") return a.store.name.localeCompare(b.store.name);
       if (storeSort === "size") {
@@ -160,7 +203,7 @@ export default function PlaceDetail({
       return a.walkMin - b.walkMin;
     });
     return list;
-  }, [row.grocery, storeSort]);
+  }, [groceryStores, row.area.centroid, row.station, storeSort]);
 
   return (
     <section className="detail-drawer" aria-label={`${row.name} details`} key={row.id}>
@@ -281,13 +324,11 @@ export default function PlaceDetail({
                 route: entry.mode === "walk" ? walk : cycle,
               });
             });
-            const single = routePoiId !== "all";
             return (
               <div className="journey" key={item.poiId}>
-                {cards.map((itinerary, index) => {
+                {cards.map((itinerary) => {
                   if (!itinerary) return null;
                   const key = `${item.poiId}:${itinerary.mode}`;
-                  const expanded = single ? index === 0 || openJourney === key : openJourney === key;
                   return (
                     <ItineraryCard
                       key={key}
@@ -295,21 +336,14 @@ export default function PlaceDetail({
                       itinerary={itinerary}
                       limitMin={limit}
                       originName={row.name}
-                      expanded={expanded}
-                      onToggle={
-                        single && index === 0
-                          ? undefined
-                          : () => setOpenJourney((current) => (current === key ? null : key))
-                      }
+                      expanded={openJourney === key}
+                      stepsId={`steps-${key}`}
+                      onToggle={() => setOpenJourney((current) => (current === key ? null : key))}
+                      onOpenPlace={() => onRoutePoi(item.poiId)}
                       onHoverStation={onHoverStation}
                     />
                   );
                 })}
-                {!single ? (
-                  <button type="button" className="ghost" onClick={() => onRoutePoi(item.poiId)}>
-                    Open {item.name}
-                  </button>
-                ) : null}
               </div>
             );
           })}
@@ -321,11 +355,16 @@ export default function PlaceDetail({
           <h3>Groceries</h3>
           {row.grocery ? (
             <>
-              <p>
-                Grocery index <strong>{row.grocery.index.toFixed(1)}</strong> / 100.
-                Nearest large store: {minutesLabel(row.grocery.largeWalkMin)}.
-                Nearest discounter: {minutesLabel(row.grocery.discounterWalkMin)}.
-                Nearest late or 24 hour store: {minutesLabel(row.grocery.lateWalkMin)}.
+              <p className="grocery-stats">
+                Index <strong>{row.grocery.index.toFixed(1)}</strong>
+                {" · "}
+                {stores.length} stores
+                {" · "}
+                Large {minutesLabel(row.grocery.largeWalkMin)}
+                {" · "}
+                Discounter {minutesLabel(row.grocery.discounterWalkMin)}
+                {" · "}
+                Late {minutesLabel(row.grocery.lateWalkMin)}
               </p>
               <label className="sort-field">
                 Sort stores
@@ -339,40 +378,72 @@ export default function PlaceDetail({
                   <option value="size">Big then small</option>
                 </select>
               </label>
+              <div className="hours-axis" aria-hidden="true">
+                <span>0</span>
+                <span>6</span>
+                <span>12</span>
+                <span>18</span>
+                <span>24</span>
+              </div>
               <div className="store-list">
                 {stores.length === 0 && (
-                  <p className="muted">No grocery store is within an 800 m walk of this point.</p>
+                  <p className="muted">No grocery store is within 1.2 km of this point.</p>
                 )}
-                {stores.map((item) => (
-                  <div className="store-row" key={item.store.id}>
-                    <div>
-                      <strong>{item.store.name}</strong>
-                      <div className="muted">
-                        {item.store.fascia} · {item.store.sizeClass === "large" ? "Big" : "Small"} ·{" "}
-                        {Math.round(item.walkMin)} min walk · {item.ring}
-                      </div>
-                      <div>
-                        Today: {todayHours(item.store)} · {closeTimeLabel(item.store)}
-                        {item.store.hoursEstimated ? " · Estimated hours" : ""}
-                      </div>
-                      <div className="muted">
-                        Hours source:{" "}
-                        {item.store.hoursSource === "osm" ? "OpenStreetMap" : "Typical brand hours"} ·{" "}
-                        {item.store.hoursDate}
+                {stores.map((item) => {
+                  const brand = groceryBrand(item.store.fascia, item.store.retailer);
+                  const now = new Date(nowTick);
+                  const segments = todayOpenSegments(item.store, now);
+                  const hours = todayHours(item.store, now);
+                  const selected = item.store.id === selectedStoreId || item.store.id === hoverStoreId;
+                  return (
+                    <div
+                      className={`store-row${selected ? " active" : ""}`}
+                      key={item.store.id}
+                      ref={(node) => {
+                        if (node) storeRowRefs.current.set(item.store.id, node);
+                        else storeRowRefs.current.delete(item.store.id);
+                      }}
+                      onMouseEnter={() => onHoverStore(item.store.id)}
+                      onMouseLeave={() => onHoverStore(null)}
+                      onClick={() => onSelectStore(item.store.id)}
+                    >
+                      <i
+                        className={`brand-badge ${item.store.sizeClass}`}
+                        style={{ background: brand.fill, color: brand.ink, borderColor: brand.ring }}
+                        aria-hidden="true"
+                      >
+                        {brand.letter}
+                      </i>
+                      <div className="store-main">
+                        <div className="store-title">
+                          <strong>{item.store.name}</strong>
+                          <span>{Math.round(item.walkMin)} min</span>
+                        </div>
+                        <div
+                          className={`hours-bar${item.store.hoursEstimated ? " estimated" : ""}`}
+                          title={`${hours}${item.store.hoursEstimated ? " · Estimated hours" : ""}`}
+                        >
+                          {segments.map((segment) => (
+                            <i
+                              key={`${segment.start}-${segment.end}`}
+                              style={{
+                                left: `${(segment.start / (24 * 60)) * 100}%`,
+                                width: `${((segment.end - segment.start) / (24 * 60)) * 100}%`,
+                                background: brand.fill,
+                              }}
+                            />
+                          ))}
+                          <b style={{ left: `${(londonParts(now).minutes / (24 * 60)) * 100}%` }} />
+                        </div>
+                        <div className="store-hours">
+                          {hours}
+                          {item.store.hoursEstimated ? " · Estimated" : ""}
+                          {item.store.sizeClass === "large" ? " · Big" : " · Small"}
+                        </div>
                       </div>
                     </div>
-                    <div className="store-badges">
-                      <span
-                        className="close-dot"
-                        style={{ background: CLOSE_COLOURS[closeBand(item.store)] }}
-                        title={closeTimeLabel(item.store)}
-                      />
-                      <span className={`badge ${item.store.sizeClass}`}>
-                        {item.store.sizeClass === "large" ? "Big" : "Small"}
-                      </span>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </>
           ) : (
@@ -480,6 +551,12 @@ export default function PlaceDetail({
             <div className="fact">
               <span className="muted">Listing count within 800 m</span>
               <strong>{rent?.listingCount ?? 0}</strong>
+            </div>
+            <div className="fact">
+              <span className="muted">Listings on the map</span>
+              <strong>
+                {row.kind !== "station" ? "Station only" : rentMapCount == null ? "Loading" : rentMapCount}
+              </strong>
             </div>
             <div className="fact">
               <span className="muted">Listing median</span>

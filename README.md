@@ -26,7 +26,7 @@ npm run preview
 
 - The main view scores station hubs. A hub is a station and the area within a 5 to 10 minute walk.
 - You can switch the map between Stations and Boroughs.
-- The station view draws a Voronoi zone around each station. The zone stops at 1.35 km and at the Greater London boundary.
+- The station view draws a Voronoi zone around each station. The zone stops at 1.35 km and at the Greater London boundary. The app splits Greater London along the Thames centreline. It builds the zones on the north bank and the south bank separately. A zone stays on the bank of its station. Land on one bank belongs only to stations on that bank.
 - You can switch the map between 2D and 3D. In 3D, the zone height follows the score range of the current candidates. The lowest open score is the short block. The highest open score is the tall block. The 3D view draws a thin rim on each block. The 3D view hides the station dots.
 - Click a zone, a station, a borough, or a ranking row to open the details in the right sidebar. The map draws the routes from that place to the pins.
 - When a place is selected, the map hides the other zones and the other station dots. The selected zone fill becomes lighter so the routes stay readable. Back or Esc returns to the previous sidebar tab and keeps that tab scroll position.
@@ -40,14 +40,14 @@ npm run preview
 - The legend shows a red to amber to green score scale, the excluded colour, and the pin colour.
 - You can add pins for the places you travel to.
 - Each pin has a maximum travel time in minutes, and three mode buttons: public transport, walking, and cycling.
-- Each place is a card on the Places tab. A full-height strip on the right of the card turns the place on or off. The strip shows a check when the place is on. The card contents stay dimmed when the place is off. The card keeps the commute-score percent. Compact arrow buttons move the place. A small cross button removes the place. The Candidates tab has a compact row of place chips that do the same switch. An off place stays in the list and keeps its settings. The map shows its pin faint.
+- Each place is a card on the Places tab. A 2 px border wraps the whole card, including the check strip. The border uses the accent colour when the place is on and a muted grey when the place is off. The strip sits flush inside the border. A solid circular badge shows the priority number. A full-height strip on the right of the card turns the place on or off. The strip shows a check when the place is on. The card contents stay dimmed when the place is off. The card keeps the commute-score percent. Compact arrow buttons move the place. A small cross button removes the place. The Candidates tab has a compact row of place chips that do the same switch. An off place stays in the list and keeps its settings. The map shows its pin faint.
 - An off place does not affect limits, scoring, Pareto, routes, candidate rows, the Topology flow map, or the key hubs. The app recomputes the place weights over the places that are on. The URL stores the switch. An old URL turns every place on. A preset turns every place on. If every place is off, the score uses the other factors and the app shows a short note.
 - The app keeps the transit search for each place. A switch does not recompute a search unless the place position or modes change.
 - Drag the pins, or use the arrow buttons, to set place priority. The first place that is on has the highest weight.
 - Drag the score factors, or use the Up and Down buttons, to set factor priority. You can turn a factor off.
 - The default limit mode is minutes. You can switch the limit mode to km.
 - The app uses the fastest allowed mode for the time limit and for the proximity score.
-- The default household is a 2-bed shared by 2. You can also choose a room in a flatshare, a whole 1-bed flat, a 3-bed shared by 3, or a 4+ bed shared by 4 or more.
+- The default household is a 3-bed shared by 3. You can also choose a room in a flatshare, a whole 1-bed flat, a 2-bed shared by 2, or a 4+ bed shared by 4 or more.
 - The app shows rent per bed per month. It also shows the total monthly rent.
 - You can set a maximum rent per bed per month. The app has no monthly rent cap.
 - A rent cap keeps a place when the lower of the typical rent and the lower quartile is within the cap. The lower quartile is the cheaper quarter of the listings. If no quartile exists, the cap uses the typical rent.
@@ -61,7 +61,7 @@ npm run preview
   - Paddington, maximum 30 minutes, all three modes on.
   - Climbing at Westway Climbing Centre, 1 Crowthorne Road, W10 6RP, latitude 51.515408, longitude -0.220747, maximum 60 minutes, all three modes on. The Climbing pin keeps these coordinates. The app does not snap it to a station.
 - Liam's setup uses this factor order: rent per bed, commute, safety, groceries, green cover, public transport, wellbeing. No factor is off.
-- Liam's setup uses the 2-bed shared household and a maximum rent of £1,500 per bed. The grocery walk limits stay empty.
+- Liam's setup uses the 3-bed shared household and a maximum rent of £1,500 per bed. The grocery walk limits stay empty.
 - The Rent tab uses short labels: Home size, Max per bed, Big supermarket, and Open late. An info mark shows the longer rule.
 - A click on Liam's setup sets the same values as a fresh load.
 - A shared address can override the default values. The app ignores an old `rent` address setting.
@@ -113,14 +113,14 @@ The map draws a route only for a mode that is on for that pin. The Hockey pin ha
 
 The Routes tab has an All view and one view for each pin. All shows only the fastest allowed mode for each pin. A single pin shows every allowed mode. A mode appears only when its displayed time is within the pin time limit. The displayed time is the street-route time for walking and cycling when that route is available. Otherwise it is the journey time. A 3 hour walk does not appear when the pin limit is 45 minutes. The app does not fetch a street route when the straight-line lower bound is already over the limit. If no mode is within the limit, the panel shows one line: Nothing is within the time limit. The map then draws no route for that pin. If a pin has no time limit, All still shows only the fastest mode, and the pin view shows every allowed mode. This display rule does not change the score.
 
-Each journey is an itinerary. The header shows the destination, the total time, the mode, the number of changes, and a pass badge for the time limit. A strip shows the walk, cycle, and line steps. All shows that strip for each place. You can open the steps, or open that place. A single place shows the full steps for the fastest mode. The other modes stay in closed cards. The steps list the start, the access walk, each ride, each wait or change, and the final walk. A ride shows the line, the boarding station, the alighting station, the direction when the app can derive it, the stop count, and the ride minutes. You can open the intermediate stops. The step minutes add up to the total time. A walk or cycle journey shows the time and the distance. Hover a step to mark that station on the map when the station is visible. The source note is on the pass badge tooltip.
+Each journey is an itinerary. The header shows the destination, the total time, the mode, the number of changes, and a pass badge for the time limit. A strip shows the walk, cycle, and line steps. All shows that strip for each place. A click on a card opens that place and shows the other allowed modes. A chevron on the left of a public transport card opens the steps under the card. The chevron does not open the place. A walk card and a cycle card have no chevron. The card stays in line with the other cards. A single place shows every allowed mode. The steps list the start near the origin, the access walk, each ride, each wait or change, and the final walk. A ride shows the line, the boarding station, the alighting station, the terminus in the direction of travel, the stop count, and the ride minutes. When a branch has two or three termini, the ride names those termini. The app omits the direction when it cannot derive the termini. You can open the intermediate stops. The step minutes add up to the total time. A walk or cycle journey shows the time and the distance. Hover a step to mark that station on the map when the station is visible. The source note is on the pass badge tooltip.
 
 ## Detail panel
 
 The details open in the right sidebar when you click a zone, a station, a borough, or a ranking row. The sidebar replaces the main tabs. The details have four tabs. Routes is the first tab. Back or Esc restores the previous main tab.
 
 - Routes shows the journeys and the pin chips.
-- Groceries lists stores within 800 m.
+- Groceries lists stores within 1.2 km. The grocery index still uses stores within 800 m.
 - Score shows the overall score, the rank, and one comparison row for each factor.
 - Rent & data shows the household rent, the listing evidence, and the other place data.
 
@@ -139,8 +139,8 @@ The grocery file is `public/data/london/groceries.json`.
 - A late store stays open until midnight or later. A 24 hour store is open all day.
 - Walk time uses 4.8 km/h and the 1.25 route factor. The nearby list uses a 400 m ring and an 800 m ring.
 - The grocery index gives weight 0.45 to the walk to the nearest large store, 0.20 to a nearby discounter, 0.15 to store variety, and 0.20 to late-night access.
-- When you select a place, the map shows grocery markers within 1.2 km. A big store uses a larger marker. The marker colour shows today's closing time: dark green for 24 hours, green for a close after midnight, yellow-green for a close by 11pm, amber for a close by 10pm, and red for an earlier close.
-- The Groceries tab lists brand, big or small, walk time, today's hours, and close time. You can sort the list.
+- Grocery markers appear only while the Groceries tab is open. The map shows stores within 1.2 km. Each known chain uses its brand colour and a letter. A big store uses a larger marker. An unknown store uses a grey marker. The legend lists the brands in view and the big and small sizes.
+- The Groceries tab shows a brand badge, the store name, the walk time, and a 24 hour bar for today. The bar uses London time. A hatched fill marks estimated hours. You can sort the list. A click on a map marker opens that store row. A hover on a row marks the store on the map.
 - You can require a large supermarket within a walk time, and a store that stays open until midnight or later within a walk time.
 
 ## Rent
@@ -165,13 +165,15 @@ Station rent uses public listing files and official baselines.
 
 The Rent tab shows the listing count, the listing median, the £/bed interquartile range, the bedroom rule, and the ONS district median next to the listing figure.
 
+When you open Rent & data for a station, the map plots the same listings that the listing count uses. The app loads `public/data/london/rent-listings.json` only when you open that tab. Each exact listing is a price pill in rent per bed. Green is cheaper. Red is dearer. Listings at the same point form one pill with a count and a price range. A listing known only to a postcode district uses one dashed area mark. The dashed ring is the 800 m search radius. These marks hide when you leave the tab. The rent model and the scores do not change.
+
 Asking rents sit above the ONS district median. Across stations with both figures, the median 1-bed listing is about 15% above the district median. ONS medians include existing tenancies. The listings are asking prices. The November 2026 time adjustment also moves older rents past the ONS district period, which ends in March 2026. The blend therefore gives the ONS baseline more weight than the earlier `n / (n + 6)` rule.
 
 The app shows a confidence mark: High, Medium, or Low. The mark uses listing count, listing date, and rent spread. Where at least 4 listings exist, the app shows the £/bed interquartile range.
 
 A listing with only a postcode district uses the district centroid from postcodes.io. That point is less precise than a listing coordinate.
 
-The source list is `public/data/london/rent-sources.json`. The build uses existing public dataset files. The build does not scrape listing sites.
+The source list is `public/data/london/rent-sources.json`. The listing map file is `public/data/london/rent-listings.json`. The export keeps lat, lon, home size, bedrooms, time-adjusted rent, asking rent, month, source id, and location precision. The build uses existing public dataset files. The build does not scrape listing sites. `scripts/export_rent_listings.py` writes the map file from the combined listing cache.
 
 The MSOA-scaled figure is an estimate. It is not an official station rent.
 
