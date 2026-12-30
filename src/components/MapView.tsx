@@ -633,6 +633,9 @@ export default function MapView({
           "text-font": ["Open Sans Regular"],
           "text-offset": [0, 1.35],
           "text-anchor": "top",
+          "text-allow-overlap": false,
+          "text-ignore-placement": false,
+          "text-optional": true,
         },
         paint: {
           "text-color": "#f8fafc",

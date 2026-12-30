@@ -217,7 +217,11 @@ export default function PlaceDetail({
             const limit = poi?.maxTravelMin;
             const walk = streetRoutes[`${item.poiId}:walk`];
             const cycle = streetRoutes[`${item.poiId}:cycle`];
-            const shown = poi ? visibleModes(poi, item.journey, streetRoutes) : [];
+            const shown = poi ? visibleModes(poi, item.journey, streetRoutes, routePoiId === "all") : [];
+            const hiddenCount =
+              poi && routePoiId === "all"
+                ? visibleModes(poi, item.journey, streetRoutes).length - shown.length
+                : 0;
             const shownModes = item.journey.modes.filter((mode) => shown.includes(mode.mode));
             const ranked = shownModes
               .map((mode) => {
@@ -271,7 +275,12 @@ export default function PlaceDetail({
                         );
                       })}
                     </ul>
-                    <p className="muted">{formatKm(item.journey.straightKm)} straight line</p>
+                    <p className="muted">
+                      {formatKm(item.journey.straightKm)} straight line
+                      {hiddenCount > 0
+                        ? ` · ${hiddenCount} more option${hiddenCount === 1 ? "" : "s"} under ${item.name}`
+                        : ""}
+                    </p>
                   </>
                 )}
               </div>
@@ -279,8 +288,9 @@ export default function PlaceDetail({
           })}
           <p className="muted">
             Rail rides follow OpenStreetMap track geometry in the official line colours. Bus
-            rides use TfL bus red. Walk legs are dashed. A white dot marks a change. The map
-            and this list show only the modes that stay within the pin time limit.
+            rides use TfL bus red. Walk legs are dashed. A white dot marks a change. All shows
+            the fastest route to each place. Pick one place to see every option within its
+            time limit.
           </p>
         </section>
       )}

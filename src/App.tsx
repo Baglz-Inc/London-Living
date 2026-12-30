@@ -17,6 +17,7 @@ import ModeToggles from "./components/ModeToggles";
 import { buildDrawnRoutes } from "./scoring/drawRoutes";
 import { buildFlowMap, emptyFlowMap } from "./scoring/flowMap";
 import { HUB_LIST_LIMIT, hubOnLine, type KeyHub } from "./scoring/hubs";
+import { placeNameMatches } from "./scoring/nameSearch";
 import { haversineKm } from "./scoring/geo";
 import { clearlyOverLimit } from "./scoring/visibleModes";
 import { summariseGroceries, type GrocerySummary } from "./scoring/grocery";
@@ -88,6 +89,7 @@ export default function App() {
   const [highlightLine, setHighlightLine] = useState<string | null>(null);
   const [hoverLine, setHoverLine] = useState<string | null>(null);
   const [highlightHub, setHighlightHub] = useState<string | null>(null);
+  const [candidateQuery, setCandidateQuery] = useState("");
   const [keyHubs, setKeyHubs] = useState<KeyHub[]>([]);
   const [hubsLoading, setHubsLoading] = useState(false);
   const hubWorker = useRef<Worker | null>(null);
@@ -425,9 +427,16 @@ export default function App() {
     const activeLine = hoverLine ?? highlightLine;
     return {
       type: "FeatureCollection",
-      features: shown.map((hub, index) => {
+      features: (() => {
+        const labelled: Array<{ lon: number; lat: number }> = [];
+        return shown.map((hub) => {
         const onLine = activeLine ? hubOnLine(hub, activeLine) : true;
         const selected = highlightHub === hub.id;
+        const farEnough = labelled.every(
+          (point) => haversineKm(point.lon, point.lat, hub.lon, hub.lat) >= 1.15,
+        );
+        const label = labelled.length < 4 && farEnough && (selected || onLine || !activeLine);
+        if (label) labelled.push({ lon: hub.lon, lat: hub.lat });
         return {
           type: "Feature",
           properties: {
@@ -437,12 +446,13 @@ export default function App() {
             throughShare: hub.throughShare,
             radius: 11 + 16 * (hub.importance / Math.max(maxImportance, 1e-6)),
             opacity: selected || onLine ? 0.95 : 0.22,
-            label: index < 4,
+            label,
             selected,
           },
           geometry: { type: "Point", coordinates: [hub.lon, hub.lat] },
         };
-      }),
+        });
+      })(),
     };
   }, [keyHubs, hoverLine, highlightLine, highlightHub]);
 
@@ -760,12 +770,24 @@ export default function App() {
     });
   };
 
-  const visibleScores = scores.slice(0, state.view === "stations" ? 80 : scores.length);
   const openRanked = scores.filter((row) => !row.excluded);
   const rankOf = (id: string) => {
     const index = openRanked.findIndex((row) => row.id === id);
     return index < 0 ? null : index + 1;
   };
+  const searchActive = candidateQuery.trim().length > 0;
+  const candidateRows = (() => {
+    if (!searchActive) {
+      return scores
+        .slice(0, state.view === "stations" ? 80 : scores.length)
+        .map((row) => ({ row, rank: rankOf(row.id) }));
+    }
+    const matches = scores.filter((row) => placeNameMatches(row.name, candidateQuery));
+    return [
+      ...matches.filter((row) => !row.excluded).map((row) => ({ row, rank: rankOf(row.id) })),
+      ...matches.filter((row) => row.excluded).map((row) => ({ row, rank: null as number | null })),
+    ];
+  })();
 
   return (
     <div className="app">
@@ -1401,6 +1423,29 @@ export default function App() {
           <>
           <section className="card">
             <h2>{state.view === "stations" ? "Ranked stations" : "Ranked boroughs"}</h2>
+            <label className="field candidate-search">
+              {state.view === "stations" ? "Search stations" : "Search boroughs"}
+              <input
+                value={candidateQuery}
+                onChange={(event) => setCandidateQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    setCandidateQuery("");
+                    return;
+                  }
+                  if (event.key !== "Enter") return;
+                  const top = candidateRows[0]?.row;
+                  if (!top) return;
+                  rememberSidebar();
+                  setState((current) =>
+                    current ? { ...current, selectedId: top.id } : current,
+                  );
+                }}
+                placeholder={state.view === "stations" ? "Oval, King's Cross…" : "Camden, Hackney…"}
+                aria-label={state.view === "stations" ? "Search stations" : "Search boroughs"}
+              />
+            </label>
             <div className="poi-chips place-toggles" role="group" aria-label="Place switches">
               {state.pois.map((poi) => (
                 <button
@@ -1435,10 +1480,14 @@ export default function App() {
             <p className="muted">
               Muted rows fail a hard limit. A Pareto mark means no other open place is better on
               every active factor.
-              {state.view === "stations" ? " The list shows the first 80 rows." : ""}
+              {state.view === "stations" && !searchActive ? " The list shows the first 80 rows." : ""}
+              {searchActive ? " Search looks through every place and keeps the original rank." : ""}
             </p>
             <div className="rank">
-              {visibleScores.map((row, index) => (
+              {searchActive && candidateRows.length === 0 ? (
+                <p className="hint">No matches</p>
+              ) : null}
+              {candidateRows.map(({ row, rank }) => (
                 <button
                   key={row.id}
                   type="button"
@@ -1454,25 +1503,29 @@ export default function App() {
                     );
                   }}
                 >
-                  <span>{row.excluded ? "–" : index + 1}</span>
+                  <span>{rank ?? "–"}</span>
                   <span>
                     {row.name}
                     {row.pareto ? <span className="badge">Pareto</span> : null}
                     <br />
                     <small className="muted">
-                      {rentRangeLabel(row)}
-                      {row.rentConfidence ? (
+                      {row.excluded && row.exclusionReasons[0]
+                        ? row.exclusionReasons[0]
+                        : rentRangeLabel(row)}
+                      {!row.excluded && row.rentConfidence ? (
                         <span className={`badge confidence-${row.rentConfidence.toLowerCase()}`}>
                           {row.rentConfidence}
                         </span>
                       ) : null}
-                      {row.poiJourneys
-                        .map((item) =>
-                          item.journey.best
-                            ? ` · ${item.name} ${item.journey.best.label}`
-                            : "",
-                        )
-                        .join("")}
+                      {!row.excluded
+                        ? row.poiJourneys
+                            .map((item) =>
+                              item.journey.best
+                                ? ` · ${item.name} ${item.journey.best.label}`
+                                : "",
+                            )
+                            .join("")
+                        : ""}
                     </small>
                   </span>
                   <span className="score-pill">{row.excluded ? "Out" : row.score.toFixed(1)}</span>
@@ -1564,40 +1617,9 @@ export default function App() {
             </div>
             <h3>Key hubs</h3>
             {hubsLoading ? <p className="hint">Checking which stations the trips depend on.</p> : null}
-            <div className="flow-list">
-              {keyHubs.slice(0, HUB_LIST_LIMIT).map((hub) => (
-                <button
-                  key={hub.id}
-                  type="button"
-                  className={`flow-hub-row${highlightHub === hub.id ? " active" : ""}${
-                    (hoverLine ?? highlightLine) && !hubOnLine(hub, hoverLine ?? highlightLine ?? "")
-                      ? " dim"
-                      : ""
-                  }`}
-                  onClick={() => {
-                    setHighlightLine(null);
-                    setHighlightHub((current) => (current === hub.id ? null : hub.id));
-                  }}
-                >
-                  <span className="flow-main">
-                    <strong>{hub.name}</strong>
-                    <span>
-                      {hub.lineNames.join(", ") || "No listed lines"}
-                      {" · "}
-                      {Math.round(hub.throughShare * 100)}% of trips
-                      {" · "}
-                      +{hub.extraMinutes < 10 ? hub.extraMinutes.toFixed(1) : Math.round(hub.extraMinutes)} min if closed
-                      {hub.disconnectedShare > 0
-                        ? ` · ${Math.round(hub.disconnectedShare * 100)}% lose a route`
-                        : ""}
-                    </span>
-                  </span>
-                </button>
-              ))}
-            </div>
-            {highlightHub || highlightLine ? (
-              <>
-                <h3>{highlightHub ? "Stations that depend on this hub" : "Stations that use this line"}</h3>
+            {highlightLine ? (
+              <div className="hub-dependents">
+                <h3>Stations that use this line</h3>
                 {listedLineStations.length ? (
                   <div className="flow-list">
                     {listedLineStations.map((station) => (
@@ -1622,19 +1644,83 @@ export default function App() {
                     ))}
                   </div>
                 ) : (
-                  <p className="hint">
-                    {highlightHub
-                      ? "No station in this view depends on this hub."
-                      : "No station in this view uses this line."}
-                  </p>
+                  <p className="hint">No station in this view uses this line.</p>
                 )}
                 {flowScope === "all" && selectedLineStations.length > listedLineStations.length ? (
                   <p className="hint">
                     Showing {listedLineStations.length} of {selectedLineStations.length} stations.
                   </p>
                 ) : null}
-              </>
+              </div>
             ) : null}
+            <div className="flow-list">
+              {keyHubs.slice(0, HUB_LIST_LIMIT).map((hub) => (
+                <div key={hub.id} className="hub-block">
+                  <button
+                    type="button"
+                    className={`flow-hub-row${highlightHub === hub.id ? " active" : ""}${
+                      (hoverLine ?? highlightLine) && !hubOnLine(hub, hoverLine ?? highlightLine ?? "")
+                        ? " dim"
+                        : ""
+                    }`}
+                    onClick={() => {
+                      setHighlightLine(null);
+                      setHighlightHub((current) => (current === hub.id ? null : hub.id));
+                    }}
+                  >
+                    <span className="flow-main">
+                      <strong>{hub.name}</strong>
+                      <span>
+                        {hub.lineNames.join(", ") || "No listed lines"}
+                        {" · "}
+                        {Math.round(hub.throughShare * 100)}% of trips
+                        {" · "}
+                        +{hub.extraMinutes < 10 ? hub.extraMinutes.toFixed(1) : Math.round(hub.extraMinutes)} min if closed
+                        {hub.disconnectedShare > 0
+                          ? ` · ${Math.round(hub.disconnectedShare * 100)}% lose a route`
+                          : ""}
+                      </span>
+                    </span>
+                  </button>
+                  {highlightHub === hub.id ? (
+                    <div className="hub-dependents">
+                      <h3>Stations that depend on this hub</h3>
+                      {listedLineStations.length ? (
+                        <div className="flow-list">
+                          {listedLineStations.map((station) => (
+                            <button
+                              key={station.id}
+                              type="button"
+                              className="flow-station-row"
+                              onClick={() => {
+                                rememberSidebar();
+                                setState((current) =>
+                                  current ? { ...current, selectedId: station.id } : current,
+                                );
+                              }}
+                            >
+                              <span className="flow-main">
+                                <strong>{station.name}</strong>
+                                <span>
+                                  Rank {station.rank} · {station.score.toFixed(1)}
+                                </span>
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="hint">No station in this view depends on this hub.</p>
+                      )}
+                      {flowScope === "all" && selectedLineStations.length > listedLineStations.length ? (
+                        <p className="hint">
+                          Showing {listedLineStations.length} of {selectedLineStations.length} stations.
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              ))}
+            </div>
             {flowMap.busRoutes.length ? (
               <>
                 <h3>Top bus routes</h3>

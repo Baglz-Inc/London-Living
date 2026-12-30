@@ -476,6 +476,26 @@ select {
   margin: 8px 0 10px;
 }
 
+.candidate-search {
+  margin: 8px 0 4px;
+}
+
+.hub-block {
+  display: grid;
+  gap: 4px;
+}
+
+.hub-dependents {
+  margin: 4px 0 8px 8px;
+  padding-left: 8px;
+  border-left: 2px solid #f59e0b;
+}
+
+.hub-dependents h3 {
+  margin: 4px 0;
+  font-size: 13px;
+}
+
 .poi-chips button.off {
   opacity: 0.55;
   text-decoration: line-through;

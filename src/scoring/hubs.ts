@@ -122,6 +122,7 @@ export function computeKeyHubs(args: HubComputeArgs): KeyHub[] {
   );
 
   const usage = new Map<string, number>();
+  const changeUsage = new Map<string, number>();
   const tripUses = new Map<string, Array<{ stationId: string; poiIndex: number; weight: number }>>();
   let totalWeight = 0;
 
@@ -150,8 +151,10 @@ export function computeKeyHubs(args: HubComputeArgs): KeyHub[] {
         tripUses.set(id, list);
       }
       for (const id of path.changedAt) {
-        if (id === station.id || destinations.has(id) || seen.has(id)) continue;
+        if (id === station.id || destinations.has(id)) continue;
         if (!args.graph.stations.has(id)) continue;
+        changeUsage.set(id, (changeUsage.get(id) ?? 0) + weight);
+        if (seen.has(id)) continue;
         seen.add(id);
         usage.set(id, (usage.get(id) ?? 0) + weight);
         const list = tripUses.get(id) ?? [];
@@ -162,6 +165,7 @@ export function computeKeyHubs(args: HubComputeArgs): KeyHub[] {
   }
 
   const candidates = [...usage.entries()]
+    .filter(([id]) => isInterchangeHub(records.get(id), changeUsage.get(id) ?? 0))
     .sort((a, b) => b[1] - a[1])
     .slice(0, HUB_CANDIDATE_LIMIT)
     .map(([id]) => id);
@@ -230,6 +234,11 @@ export function computeKeyHubs(args: HubComputeArgs): KeyHub[] {
   }
 
   return hubs.sort((a, b) => b.importance - a.importance || b.throughShare - a.throughShare);
+}
+
+function isInterchangeHub(station: StationRecord | undefined, changeWeight: number): boolean {
+  const lines = new Set(station?.lines ?? []);
+  return lines.size >= 2 || changeWeight > 0;
 }
 
 export function hubOnLine(hub: KeyHub, lineId: string): boolean {

@@ -61,7 +61,7 @@ export function buildDrawnRoutes(args: {
     const search = args.searches[index];
     const journey = args.journeys.get(poi.id);
     if (!journey) return;
-    const modes = new Set<TravelMode>(visibleModes(poi, journey, args.streetRecord));
+    const modes = new Set<TravelMode>(visibleModes(poi, journey, args.streetRecord, !args.focusPoiId));
     const offset = args.focusPoiId ? 0 : (index - (args.pois.length - 1) / 2) * 3;
 
     if (modes.has("transit") && search) {

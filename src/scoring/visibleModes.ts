@@ -17,6 +17,7 @@ export function visibleModes(
   poi: Poi,
   journey: Journey,
   streetRoutes: Record<string, StreetRoute>,
+  fastestOnly = false,
 ): TravelMode[] {
   const candidates = journey.modes
     .map((mode) => {
@@ -31,14 +32,15 @@ export function visibleModes(
     })
     .filter((item): item is { mode: TravelMode; minutes: number } => item != null);
 
-  if (poi.maxTravelMin != null) {
-    return candidates
-      .filter((item) => Math.round(item.minutes) <= poi.maxTravelMin!)
-      .map((item) => item.mode);
+  const limit = poi.maxTravelMin;
+  const allowed =
+    limit != null ? candidates.filter((item) => Math.round(item.minutes) <= limit) : candidates;
+  if (!allowed.length) return [];
+  // The overview shows one route per place. A single place shows every option.
+  if (fastestOnly) {
+    return [allowed.slice().sort((a, b) => a.minutes - b.minutes)[0].mode];
   }
-  if (!candidates.length) return [];
-  const fastest = candidates.slice().sort((a, b) => a.minutes - b.minutes)[0];
-  return [fastest.mode];
+  return allowed.map((item) => item.mode);
 }
 
 export function straightMinutes(km: number, mode: "walk" | "cycle"): number {
