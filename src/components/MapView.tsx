@@ -48,6 +48,8 @@ interface MapViewProps {
   flowBounds: [number, number, number, number] | null;
   flowFitKey: string;
   highlightLine: string | null;
+  topologyLoading: boolean;
+  topologyLoadLabel: string;
   onSelect: (id: string) => void;
   onHover: (id: string | null) => void;
   onPlace: (lat: number, lon: number) => void;
@@ -154,6 +156,8 @@ export default function MapView({
   flowBounds,
   flowFitKey,
   highlightLine,
+  topologyLoading,
+  topologyLoadLabel,
   onSelect,
   onHover,
   onPlace,
@@ -260,7 +264,7 @@ export default function MapView({
     return {
       type: "FeatureCollection",
       features: stations
-        .filter((station) => !selectedId || station.id === selectedId)
+        .filter((station) => !selectedId || station.id === selectedId || station.id === hoverId)
         .map((station) => {
         const row = scoreById.get(station.id);
         const excluded = Boolean(row?.excluded);
@@ -801,7 +805,7 @@ export default function MapView({
         popupRef.current
           .setLngLat(event.lngLat)
           .setHTML(
-            `<strong>${props.name}</strong><br/>${Math.round(Number(props.throughShare ?? 0) * 100)}% of trips change here<br/>+${Number(props.extraMinutes ?? 0).toFixed(1)} min if you can't change here`,
+            `<strong>${props.name}</strong><br/>${Math.round(Number(props.throughShare ?? 0) * 100)}% of trips change here`,
           )
           .addTo(map);
       });
@@ -1139,6 +1143,12 @@ export default function MapView({
   return (
     <div className={flowMode ? "map-shell night" : "map-shell"}>
       <div ref={containerRef} className="map" />
+      {flowMode && topologyLoading ? (
+        <div className="map-compute" role="status">
+          <span className="spinner" aria-hidden="true" />
+          {topologyLoadLabel}
+        </div>
+      ) : null}
       <div className="map-legend" aria-label={flowMode ? "Line flow legend" : "Score legend"}>
         {flowMode ? (
           <>

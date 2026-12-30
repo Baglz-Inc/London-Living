@@ -4,8 +4,6 @@ import { searchFromPoi, transitLegs, type GraphIndex, type SearchResult } from "
 
 export const HUB_CANDIDATE_LIMIT = 25;
 export const HUB_LIST_LIMIT = 12;
-export const HUB_DISCONNECT_CAP = 30;
-export const HUB_REASONABLE_EXTRA = 45;
 
 export interface HubScopeStation {
   id: string;
@@ -30,8 +28,6 @@ export interface KeyHub {
   modes: string[];
   lineNames: string[];
   throughShare: number;
-  extraMinutes: number;
-  disconnectedShare: number;
   importance: number;
   lon: number;
   lat: number;
@@ -45,6 +41,7 @@ export interface HubComputeArgs {
   stationRecords: StationRecord[];
   weightByScore: boolean;
   poiId: string | null;
+  searches?: Array<SearchResult | null>;
 }
 
 interface TripChange {
@@ -114,11 +111,6 @@ function tripChanges(originId: string, result: SearchResult, graph: GraphIndex):
   return changes;
 }
 
-function hasRide(originId: string, result: SearchResult, graph: GraphIndex): boolean {
-  const path = transitLegs(originId, result, graph);
-  return Boolean(path?.legs.some((leg) => leg.kind === "ride"));
-}
-
 function displayLineName(lineId: string, graph: GraphIndex): string {
   if (lineId === "bus" || lineId.startsWith("bus-")) return "Bus";
   return graph.lineName.get(lineId) ?? lineId;
@@ -134,9 +126,9 @@ export function computeKeyHubs(args: HubComputeArgs): KeyHub[] {
     .filter((item) => item.poi.modes.transit && (!args.poiId || item.poi.id === args.poiId));
   if (!pois.length || !args.stations.length) return [];
 
-  const searches = args.pois.map((poi) =>
-    poi.modes.transit ? searchFromPoi(poi, args.graph) : null,
-  );
+  const searches =
+    args.searches ??
+    args.pois.map((poi) => (poi.modes.transit ? searchFromPoi(poi, args.graph) : null));
   const records = new Map(args.stationRecords.map((station) => [station.id, station]));
   const scope = new Map(args.stations.map((station) => [station.id, station]));
 
@@ -176,42 +168,12 @@ export function computeKeyHubs(args: HubComputeArgs): KeyHub[] {
     }
   }
 
-  const candidates = [...changeUsage.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, HUB_CANDIDATE_LIMIT)
-    .map(([id]) => id);
-
   const hubs: KeyHub[] = [];
-  for (const hubId of candidates) {
+  for (const [hubId, affectedWeight] of changeUsage.entries()) {
     const affected = tripUses.get(hubId) ?? [];
-    if (!affected.length) continue;
-    const affectedPois = [...new Set(affected.map((trip) => trip.poiIndex))];
-    const blocked = new Map<number, SearchResult>();
-    for (const poiIndex of affectedPois) {
-      blocked.set(poiIndex, searchFromPoi(args.pois[poiIndex], args.graph, null, hubId));
-    }
-
-    let extraSum = 0;
-    let affectedWeight = 0;
-    let disconnectedWeight = 0;
+    if (!affected.length || affectedWeight <= 0) continue;
     const dependents = new Map<string, HubDependent>();
     for (const trip of affected) {
-      const baseline = searches[trip.poiIndex];
-      const next = blocked.get(trip.poiIndex);
-      if (!baseline || !next) continue;
-      const oldMinutes = baseline.stationMinutes.get(trip.stationId);
-      const newMinutes = next.stationMinutes.get(trip.stationId);
-      if (oldMinutes == null) continue;
-      const lost =
-        newMinutes == null ||
-        newMinutes > oldMinutes + HUB_REASONABLE_EXTRA ||
-        !hasRide(trip.stationId, next, args.graph);
-      const extra = lost
-        ? HUB_DISCONNECT_CAP
-        : Math.min(HUB_DISCONNECT_CAP, Math.max(0, newMinutes - oldMinutes));
-      extraSum += extra * trip.weight;
-      affectedWeight += trip.weight;
-      if (lost) disconnectedWeight += trip.weight;
       const row = scope.get(trip.stationId);
       const record = records.get(trip.stationId);
       if (row && record && !dependents.has(trip.stationId)) {
@@ -225,28 +187,28 @@ export function computeKeyHubs(args: HubComputeArgs): KeyHub[] {
         });
       }
     }
-    if (affectedWeight <= 0) continue;
     const record = records.get(hubId);
     const node = args.graph.nodes.get(hubId);
     const lines = [...(changeLines.get(hubId) ?? [])];
     const lineNames = [...new Set(lines.map((line) => displayLineName(line, args.graph)))];
+    const throughShare = totalWeight > 0 ? affectedWeight / totalWeight : 0;
     hubs.push({
       id: hubId,
       name: record?.name ?? node?.name ?? hubId,
       lines,
       modes: lines.includes("bus") ? ["bus"] : (record?.modes ?? []),
       lineNames,
-      throughShare: totalWeight > 0 ? affectedWeight / totalWeight : 0,
-      extraMinutes: extraSum / affectedWeight,
-      disconnectedShare: disconnectedWeight / affectedWeight,
-      importance: extraSum,
+      throughShare,
+      importance: affectedWeight,
       lon: record?.lon ?? node?.lon ?? 0,
       lat: record?.lat ?? node?.lat ?? 0,
       dependents: [...dependents.values()].sort((a, b) => a.rank - b.rank || b.score - a.score),
     });
   }
 
-  return hubs.sort((a, b) => b.importance - a.importance || b.throughShare - a.throughShare);
+  return hubs
+    .sort((a, b) => b.throughShare - a.throughShare || b.importance - a.importance)
+    .slice(0, HUB_CANDIDATE_LIMIT);
 }
 
 export function hubOnLine(hub: KeyHub, lineId: string): boolean {

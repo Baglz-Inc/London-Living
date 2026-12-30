@@ -15,8 +15,15 @@ import MapView from "./components/MapView";
 import PlaceDetail from "./components/PlaceDetail";
 import ModeToggles from "./components/ModeToggles";
 import { buildDrawnRoutes } from "./scoring/drawRoutes";
-import { buildFlowMap, emptyFlowMap } from "./scoring/flowMap";
+import { emptyFlowMap, type FlowMapResult } from "./scoring/flowMap";
 import { HUB_LIST_LIMIT, hubOnLine, type KeyHub } from "./scoring/hubs";
+import {
+  canonicalTopologyKey,
+  hashTopologyKey,
+  readTopologyCache,
+  readTopologyMemory,
+  writeTopologyCache,
+} from "./scoring/topologyCache";
 import { placeNameMatches } from "./scoring/nameSearch";
 import { haversineKm } from "./scoring/geo";
 import { clearlyOverLimit } from "./scoring/visibleModes";
@@ -90,11 +97,16 @@ export default function App() {
   const [highlightLine, setHighlightLine] = useState<string | null>(null);
   const [hoverLine, setHoverLine] = useState<string | null>(null);
   const [highlightHub, setHighlightHub] = useState<string | null>(null);
+  const [topologyTab, setTopologyTab] = useState<"lines" | "hubs" | "stats">("lines");
+  const [flowMap, setFlowMap] = useState<FlowMapResult>(emptyFlowMap);
+  const [flowLoading, setFlowLoading] = useState(false);
+  const topologyKeyRef = useRef("");
   const [candidateQuery, setCandidateQuery] = useState("");
   const [keyHubs, setKeyHubs] = useState<KeyHub[]>([]);
   const [hubsLoading, setHubsLoading] = useState(false);
   const hubWorker = useRef<Worker | null>(null);
   const hubRequest = useRef(0);
+  const topologyTiming = useRef<{ key: string; source: string; ms: number } | null>(null);
   const poiSearchCache = useRef(new Map<string, { key: string; result: SearchResult }>());
 
   const rememberSidebar = () => {
@@ -335,30 +347,69 @@ export default function App() {
 
   const drawSearches = poiSearches;
 
-  const flowMap = useMemo(() => {
-    if (sidebarTab !== "lines" || !graph || !state) return emptyFlowMap();
-    return buildFlowMap({
-      pois: scoredPois,
-      searches: poiSearches,
-      stations: stationScores,
-      graph,
-      shapes: lineShapes,
-      edgeShapes,
+  const flowStationInputs = useMemo(
+    () =>
+      stationScores
+        .filter((row) => row.kind === "station" && (flowScope === "all" || !row.excluded))
+        .map((row) => ({
+          id: row.id,
+          name: row.name,
+          score: row.score,
+          lon: row.station?.lon ?? 0,
+          lat: row.station?.lat ?? 0,
+        })),
+    [stationScores, flowScope],
+  );
+
+  const topologyDataVersion = [
+    stationsBundle?.schemaVersion ?? "",
+    stationsBundle?.builtAt ?? "",
+    graphData?.schemaVersion ?? "",
+    graphData?.builtAt ?? "",
+    busGraph?.schemaVersion ?? "",
+    busGraph?.builtAt ?? "",
+    lineShapes?.schemaVersion ?? "",
+    lineShapes?.builtAt ?? "",
+    edgeShapes?.schemaVersion ?? "",
+    edgeShapes?.builtAt ?? "",
+  ].join(":");
+
+  const topologyKey = useMemo(() => {
+    if (!state || !stationsBundle || !graphData) return "";
+    return canonicalTopologyKey({
+      dataVersion: topologyDataVersion,
+      pois: scoredPois.map((poi) => ({
+        id: poi.id,
+        lat: poi.lat,
+        lon: poi.lon,
+        weight: poi.weight,
+        transit: poi.modes.transit,
+        walk: poi.modes.walk,
+        cycle: poi.modes.cycle,
+      })),
       scope: flowScope,
+      originIds: flowStationInputs.map((station) => station.id),
+      poiId: (() => {
+        const focused = scoredPois.find((poi) => poi.id === flowPoiId);
+        return focused
+          ? `${focused.name}|${focused.lat.toFixed(5)}|${focused.lon.toFixed(5)}`
+          : null;
+      })(),
       weightByScore: flowWeightScore,
-      poiId: flowPoiId,
+      scores: flowWeightScore
+        ? flowStationInputs.map((station) => [station.id, Number(station.score.toFixed(3))])
+        : undefined,
     });
   }, [
-    sidebarTab,
-    graph,
+    state,
+    stationsBundle,
+    graphData,
+    topologyDataVersion,
     scoredPois,
-    poiSearches,
-    stationScores,
-    lineShapes,
-    edgeShapes,
     flowScope,
-    flowWeightScore,
+    flowStationInputs,
     flowPoiId,
+    flowWeightScore,
   ]);
 
   const flowBounds = useMemo(() => {
@@ -381,12 +432,29 @@ export default function App() {
     return bounds;
   }, [flowMap]);
 
+  const hubScopeStations = useMemo(() => {
+    const rows = stationScores
+      .filter((row) => row.kind === "station" && (flowScope === "all" || !row.excluded))
+      .sort((a, b) => b.score - a.score);
+    return rows.map((row, index) => ({
+      id: row.id,
+      name: row.name,
+      rank: index + 1,
+      score: row.score,
+    }));
+  }, [stationScores, flowScope]);
+
   const selectedHub = highlightHub ? (keyHubs.find((hub) => hub.id === highlightHub) ?? null) : null;
-  const selectedLineStations = highlightHub
-    ? (selectedHub?.dependents ?? [])
-    : highlightLine
-      ? (flowMap.lineStations[highlightLine] ?? [])
-      : [];
+  const selectedLineStations = (
+    highlightHub
+      ? (selectedHub?.dependents ?? [])
+      : highlightLine
+        ? (flowMap.lineStations[highlightLine] ?? [])
+        : []
+  ).map((station) => {
+    const current = hubScopeStations.find((row) => row.id === station.id);
+    return current ? { ...station, rank: current.rank, score: current.score } : station;
+  });
   const listedLineStations =
     flowScope === "all" ? selectedLineStations.slice(0, 20) : selectedLineStations;
   const flowStations = useMemo<GeoJSON.FeatureCollection>(() => {
@@ -410,21 +478,8 @@ export default function App() {
     };
   }, [flowMap, highlightLine, highlightHub, keyHubs]);
 
-  const hubScopeStations = useMemo(() => {
-    const rows = stationScores
-      .filter((row) => row.kind === "station" && (flowScope === "all" || !row.excluded))
-      .sort((a, b) => b.score - a.score);
-    return rows.map((row, index) => ({
-      id: row.id,
-      name: row.name,
-      rank: index + 1,
-      score: row.score,
-    }));
-  }, [stationScores, flowScope]);
-
   const flowHubs = useMemo<GeoJSON.FeatureCollection>(() => {
     const shown = keyHubs.slice(0, HUB_LIST_LIMIT);
-    const maxImportance = shown[0]?.importance ?? 1;
     const activeLine = hoverLine ?? highlightLine;
     return {
       type: "FeatureCollection",
@@ -443,9 +498,8 @@ export default function App() {
           properties: {
             id: hub.id,
             name: hub.name,
-            extraMinutes: hub.extraMinutes,
             throughShare: hub.throughShare,
-            radius: 11 + 16 * (hub.importance / Math.max(maxImportance, 1e-6)),
+            radius: 11 + 16 * (hub.throughShare / Math.max(shown[0]?.throughShare ?? 1, 1e-6)),
             opacity: selected || onLine ? 0.95 : 0.22,
             label,
             selected,
@@ -497,45 +551,127 @@ export default function App() {
 
   useEffect(() => {
     if (!stationsBundle || !graphData) return;
-    const worker = new Worker(new URL("./scoring/hubWorker.ts", import.meta.url), { type: "module" });
+    const worker = new Worker(new URL("./scoring/topologyWorker.ts", import.meta.url), { type: "module" });
     hubWorker.current = worker;
     worker.postMessage({
       type: "init",
       stations: stationsBundle.stations,
       graph: graphData,
       buses: busGraph,
+      shapes: lineShapes,
+      edgeShapes,
     });
-    worker.onmessage = (event: MessageEvent<{ type: string; requestId: number; hubs: KeyHub[] }>) => {
+    worker.onmessage = (
+      event: MessageEvent<{
+        type: string;
+        requestId: number;
+        flow: FlowMapResult;
+        hubs: KeyHub[];
+        flowMs: number;
+        hubMs: number;
+        totalMs: number;
+      }>,
+    ) => {
       if (event.data.type !== "result" || event.data.requestId !== hubRequest.current) return;
+      const key = topologyKeyRef.current;
+      const hash = hashTopologyKey(key);
+      setFlowMap(event.data.flow);
       setKeyHubs(event.data.hubs);
+      setFlowLoading(false);
       setHubsLoading(false);
+      topologyTiming.current = { key, source: "compute", ms: event.data.totalMs };
+      console.info(
+        `Topology compute ${event.data.totalMs.toFixed(0)} ms (flow ${event.data.flowMs.toFixed(0)} ms, hubs ${event.data.hubMs.toFixed(0)} ms)`,
+      );
+      void writeTopologyCache("flow", hash, event.data.flow);
+      void writeTopologyCache("hubs", hash, event.data.hubs);
     };
     return () => {
       worker.terminate();
       hubWorker.current = null;
     };
-  }, [stationsBundle, graphData, busGraph]);
+  }, [stationsBundle, graphData, busGraph, lineShapes, edgeShapes]);
 
   useEffect(() => {
-    if (sidebarTab !== "lines" || !state || !hubWorker.current) {
+    if (sidebarTab !== "lines" || !state || !topologyKey || !hubWorker.current) {
       if (sidebarTab !== "lines") {
-        setKeyHubs([]);
+        setFlowLoading(false);
         setHubsLoading(false);
       }
       return;
     }
-    const requestId = hubRequest.current + 1;
-    hubRequest.current = requestId;
+    if (topologyKeyRef.current === topologyKey && flowMap.geojson.features.length > 0) return;
+    let cancelled = false;
+    const hash = hashTopologyKey(topologyKey);
+    const started = performance.now();
+    setFlowLoading(true);
     setHubsLoading(true);
-    hubWorker.current.postMessage({
-      type: "compute",
-      requestId,
-      pois: scoredPois,
-      stations: hubScopeStations,
-      weightByScore: flowWeightScore,
-      poiId: flowPoiId,
-    });
-  }, [sidebarTab, scoredPois, hubScopeStations, flowWeightScore, flowPoiId, graphData, busGraph]);
+
+    const applyCached = (flow: FlowMapResult, hubs: KeyHub[], source: string) => {
+      if (cancelled) return;
+      topologyKeyRef.current = topologyKey;
+      setFlowMap(flow);
+      setKeyHubs(hubs);
+      setFlowLoading(false);
+      setHubsLoading(false);
+      const ms = performance.now() - started;
+      topologyTiming.current = { key: topologyKey, source, ms };
+      console.info(`Topology ${source} ${ms.toFixed(0)} ms`);
+    };
+
+    const memoryFlow = readTopologyMemory<FlowMapResult>("flow", hash);
+    const memoryHubs = readTopologyMemory<KeyHub[]>("hubs", hash);
+    if (memoryFlow && memoryHubs) {
+      applyCached(memoryFlow, memoryHubs, "memory cache");
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    void (async () => {
+      const [storedFlow, storedHubs] = await Promise.all([
+        readTopologyCache<FlowMapResult>("flow", hash),
+        readTopologyCache<KeyHub[]>("hubs", hash),
+      ]);
+      if (cancelled) return;
+      if (storedFlow && storedHubs) {
+        applyCached(storedFlow, storedHubs, "stored cache");
+        return;
+      }
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      });
+      if (cancelled || !hubWorker.current) return;
+      const requestId = hubRequest.current + 1;
+      hubRequest.current = requestId;
+      topologyKeyRef.current = topologyKey;
+      hubWorker.current.postMessage({
+        type: "compute",
+        requestId,
+        pois: scoredPois,
+        searches: scoredPois.map((poi) => poiSearchById.get(poi.id) ?? null),
+        flowStations: flowStationInputs,
+        hubStations: hubScopeStations,
+        weightByScore: flowWeightScore,
+        poiId: flowPoiId,
+      });
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    sidebarTab,
+    state,
+    topologyKey,
+    scoredPois,
+    poiSearchById,
+    flowStationInputs,
+    hubScopeStations,
+    flowWeightScore,
+    flowPoiId,
+    flowMap.geojson.features.length,
+  ]);
 
   useEffect(() => {
     if (!flowPoiId || !state) return;
@@ -864,14 +1000,24 @@ export default function App() {
               flowBounds={flowBounds}
               flowFitKey={`${flowScope}:${flowPoiId ?? "all"}:${flowWeightScore}:${flowMap.tripCount}:${flowMap.geojson.features.length}`}
               highlightLine={hoverLine ?? highlightLine}
+              topologyLoading={flowLoading || hubsLoading}
+              topologyLoadLabel={hubsLoading && !flowLoading ? "Computing hubs…" : "Computing flow…"}
               onHighlightLine={(id) => {
                 setHighlightHub(null);
-                setHighlightLine((current) => (current === id ? null : id));
+                setHighlightLine((current) => {
+                  const next = current === id ? null : id;
+                  if (next) setTopologyTab("lines");
+                  return next;
+                });
               }}
               onHoverLine={setHoverLine}
               onSelectHub={(id) => {
                 setHighlightLine(null);
-                setHighlightHub((current) => (current === id ? null : id));
+                setHighlightHub((current) => {
+                  const next = current === id ? null : id;
+                  if (next) setTopologyTab("hubs");
+                  return next;
+                });
               }}
               onSelect={(id) => {
                 rememberSidebar();
@@ -991,6 +1137,10 @@ export default function App() {
               tab={detailTab}
               routePoiId={routePoiId}
               streetRoutes={streetRoutes}
+              graph={graph ?? buildGraphIndex(stationsBundle.stations, graphData, busGraph)}
+              searches={poiSearchById}
+              accessMinutes={selected.station ? (graphData?.assumptions.stationAccessMinutes ?? 6) : 0}
+              onHoverStation={setHoverId}
               onTab={setDetailTab}
               onRoutePoi={setRoutePoiId}
               onClose={() => update({ selectedId: null, presetId: state.presetId })}
@@ -1123,6 +1273,7 @@ export default function App() {
                   setDragPoi(null);
                 }}
               >
+                <div className="poi-body">
                 <div className="priority-head">
                   <span className="priority-rank">{index + 1}</span>
                   <label className="field">
@@ -1136,8 +1287,9 @@ export default function App() {
                   <div className="nudge">
                     <button
                       type="button"
-                      className="ghost"
+                      className="icon-button"
                       aria-label={`Move ${poi.name} up`}
+                      title={`Move ${poi.name} up`}
                       onClick={() =>
                         setState((current) =>
                           current
@@ -1150,12 +1302,15 @@ export default function App() {
                         )
                       }
                     >
-                      Up
+                      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                        <path d="M6 14l6-6 6 6" fill="none" stroke="currentColor" strokeWidth="2" />
+                      </svg>
                     </button>
                     <button
                       type="button"
-                      className="ghost"
+                      className="icon-button"
                       aria-label={`Move ${poi.name} down`}
+                      title={`Move ${poi.name} down`}
                       onClick={() =>
                         setState((current) =>
                           current
@@ -1168,28 +1323,20 @@ export default function App() {
                         )
                       }
                     >
-                      Down
+                      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                        <path d="M6 10l6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2" />
+                      </svg>
                     </button>
                   </div>
                 </div>
-                <div className="poi-switch-row">
-                  <label className="poi-switch">
-                    <input
-                      type="checkbox"
-                      checked={poiIsOn(poi)}
-                      onChange={(event) => setPoi(poi.id, { enabled: event.target.checked })}
-                    />
-                    <span>{poiIsOn(poi) ? "On" : "Off"}</span>
-                  </label>
-                  <p className="weight-note">
-                    {poiIsOn(poi)
-                      ? `${rocPercent(
-                          state.pois.filter(poiIsOn).length,
-                          state.pois.filter(poiIsOn).findIndex((item) => item.id === poi.id),
-                        )}% of the commute score`
-                      : "Off. This place stays in the list and does not affect the score."}
-                  </p>
-                </div>
+                <p className="weight-note">
+                  {poiIsOn(poi)
+                    ? `${rocPercent(
+                        state.pois.filter(poiIsOn).length,
+                        state.pois.filter(poiIsOn).findIndex((item) => item.id === poi.id),
+                      )}% of the commute score`
+                    : "Off. This place stays in the list and does not affect the score."}
+                </p>
                 <div className="poi-tools">
                   <ModeToggles
                     modes={poi.modes}
@@ -1217,8 +1364,10 @@ export default function App() {
                     />
                   </label>
                   <button
-                    className="ghost"
+                    className="icon-button"
                     type="button"
+                    aria-label={`Remove ${poi.name}`}
+                    title={`Remove ${poi.name}`}
                     onClick={() =>
                       setState((current) =>
                         current
@@ -1232,9 +1381,27 @@ export default function App() {
                       )
                     }
                   >
-                    Remove
+                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                      <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" strokeWidth="2" />
+                    </svg>
                   </button>
                 </div>
+                </div>
+                <button
+                  type="button"
+                  className="poi-check"
+                  role="switch"
+                  aria-checked={poiIsOn(poi)}
+                  aria-label={`${poiIsOn(poi) ? "Turn off" : "Turn on"} ${poi.name}`}
+                  title={poiIsOn(poi) ? `${poi.name} is on` : `${poi.name} is off`}
+                  onClick={() => setPoi(poi.id, { enabled: !poiIsOn(poi) })}
+                >
+                  {poiIsOn(poi) ? (
+                    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+                      <path d="M5 12.5l4.2 4.2L19 7" fill="none" stroke="currentColor" strokeWidth="2.6" />
+                    </svg>
+                  ) : null}
+                </button>
               </div>
             ))}
           </section>
@@ -1603,170 +1770,202 @@ export default function App() {
                 ? `${stationScores.filter((row) => !row.excluded).length} stations, ${flowMap.tripCount} trips`
                 : `${stationScores.length} stations, ${flowMap.tripCount} trips`}
             </p>
-            <h3>Ranked lines</h3>
-            <div className="flow-list">
-              {flowMap.lines.map((line) => (
+            <div className="segmented topology-subtabs" role="tablist" aria-label="Topology sections">
+              {(
+                [
+                  ["lines", "Lines"],
+                  ["hubs", "Hubs"],
+                  ["stats", "Stats"],
+                ] as Array<[typeof topologyTab, string]>
+              ).map(([id, label]) => (
                 <button
-                  key={line.id}
+                  key={id}
                   type="button"
-                  className={`flow-row${(hoverLine ?? highlightLine) === line.id ? " active" : ""}`}
-                  onMouseEnter={() => setHoverLine(line.id)}
-                  onMouseLeave={() => setHoverLine(null)}
-                  onClick={() => {
-                    setHighlightHub(null);
-                    setHighlightLine((current) => (current === line.id ? null : line.id));
-                  }}
+                  role="tab"
+                  aria-selected={topologyTab === id}
+                  className={topologyTab === id ? "active" : ""}
+                  onClick={() => setTopologyTab(id)}
                 >
-                  <i className="flow-swatch" style={{ background: line.colour }} />
-                  <span className="flow-main">
-                    <strong>{line.name}</strong>
-                    <span className="flow-bar">
-                      <i style={{ width: `${Math.max(line.share * 100, 2)}%`, background: line.colour }} />
-                    </span>
-                  </span>
-                  <span className="flow-share">{Math.round(line.share * 100)}%</span>
+                  {label}
                 </button>
               ))}
             </div>
-            <h3>Key hubs</h3>
-            {hubsLoading ? <p className="hint">Checking which stations the trips change at.</p> : null}
-            {!hubsLoading && keyHubs.length === 0 ? (
-              <p className="hint">No trip changes in this view.</p>
+            {flowLoading || hubsLoading ? (
+              <p className="topology-loading" role="status">
+                <span className="spinner" aria-hidden="true" />
+                {hubsLoading ? "Computing hubs…" : "Computing flow…"}
+              </p>
             ) : null}
-            {highlightLine ? (
-              <div className="hub-dependents">
-                <h3>Stations that use this line</h3>
-                {listedLineStations.length ? (
-                  <div className="flow-list">
-                    {listedLineStations.map((station) => (
+            {topologyTab === "lines" && !flowLoading ? (
+              <>
+                <h3>Ranked lines</h3>
+                <div className="flow-list">
+                  {flowMap.lines.map((line) => (
+                    <button
+                      key={line.id}
+                      type="button"
+                      className={`flow-row${(hoverLine ?? highlightLine) === line.id ? " active" : ""}`}
+                      onMouseEnter={() => setHoverLine(line.id)}
+                      onMouseLeave={() => setHoverLine(null)}
+                      onClick={() => {
+                        setHighlightHub(null);
+                        setHighlightLine((current) => (current === line.id ? null : line.id));
+                      }}
+                    >
+                      <i className="flow-swatch" style={{ background: line.colour }} />
+                      <span className="flow-main">
+                        <strong>{line.name}</strong>
+                        <span className="flow-bar">
+                          <i style={{ width: `${Math.max(line.share * 100, 2)}%`, background: line.colour }} />
+                        </span>
+                      </span>
+                      <span className="flow-share">{Math.round(line.share * 100)}%</span>
+                    </button>
+                  ))}
+                </div>
+                {highlightLine ? (
+                  <div className="hub-dependents">
+                    <h3>Stations that use this line</h3>
+                    {listedLineStations.length ? (
+                      <div className="flow-list">
+                        {listedLineStations.map((station) => (
+                          <button
+                            key={station.id}
+                            type="button"
+                            className="flow-station-row"
+                            onClick={() => {
+                              rememberSidebar();
+                              setState((current) =>
+                                current ? { ...current, selectedId: station.id } : current,
+                              );
+                            }}
+                          >
+                            <span className="flow-main">
+                              <strong>{station.name}</strong>
+                              <span>
+                                Rank {station.rank} · {station.score.toFixed(1)}
+                              </span>
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="hint">No station in this view uses this line.</p>
+                    )}
+                    {flowScope === "all" && selectedLineStations.length > listedLineStations.length ? (
+                      <p className="hint">
+                        Showing {listedLineStations.length} of {selectedLineStations.length} stations.
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
+              </>
+            ) : null}
+            {topologyTab === "hubs" && !hubsLoading ? (
+              <>
+                <h3>Key hubs</h3>
+                {!hubsLoading && keyHubs.length === 0 ? (
+                  <p className="hint">No trip changes in this view.</p>
+                ) : null}
+                <div className="flow-list">
+                  {keyHubs.slice(0, HUB_LIST_LIMIT).map((hub) => (
+                    <div key={hub.id} className="hub-block">
                       <button
-                        key={station.id}
                         type="button"
-                        className="flow-station-row"
+                        className={`flow-hub-row${highlightHub === hub.id ? " active" : ""}${
+                          (hoverLine ?? highlightLine) && !hubOnLine(hub, hoverLine ?? highlightLine ?? "")
+                            ? " dim"
+                            : ""
+                        }`}
                         onClick={() => {
-                          rememberSidebar();
-                          setState((current) =>
-                            current ? { ...current, selectedId: station.id } : current,
-                          );
+                          setHighlightLine(null);
+                          setHighlightHub((current) => (current === hub.id ? null : hub.id));
                         }}
                       >
                         <span className="flow-main">
-                          <strong>{station.name}</strong>
+                          <strong>{hub.name}</strong>
                           <span>
-                            Rank {station.rank} · {station.score.toFixed(1)}
+                            {hub.lineNames.join(", ") || "No listed lines"}
+                            {" · "}
+                            {Math.round(hub.throughShare * 100)}% of trips change here
                           </span>
                         </span>
                       </button>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="hint">No station in this view uses this line.</p>
-                )}
-                {flowScope === "all" && selectedLineStations.length > listedLineStations.length ? (
-                  <p className="hint">
-                    Showing {listedLineStations.length} of {selectedLineStations.length} stations.
-                  </p>
-                ) : null}
-              </div>
-            ) : null}
-            <div className="flow-list">
-              {keyHubs.slice(0, HUB_LIST_LIMIT).map((hub) => (
-                <div key={hub.id} className="hub-block">
-                  <button
-                    type="button"
-                    className={`flow-hub-row${highlightHub === hub.id ? " active" : ""}${
-                      (hoverLine ?? highlightLine) && !hubOnLine(hub, hoverLine ?? highlightLine ?? "")
-                        ? " dim"
-                        : ""
-                    }`}
-                    onClick={() => {
-                      setHighlightLine(null);
-                      setHighlightHub((current) => (current === hub.id ? null : hub.id));
-                    }}
-                  >
-                    <span className="flow-main">
-                      <strong>{hub.name}</strong>
-                      <span>
-                        {hub.lineNames.join(", ") || "No listed lines"}
-                        {" · "}
-                        {Math.round(hub.throughShare * 100)}% of trips change here
-                        {" · "}
-                        +{hub.extraMinutes < 10 ? hub.extraMinutes.toFixed(1) : Math.round(hub.extraMinutes)} min if you can't change here
-                        {hub.disconnectedShare > 0
-                          ? ` · ${Math.round(hub.disconnectedShare * 100)}% lose a route`
-                          : ""}
-                      </span>
-                    </span>
-                  </button>
-                  {highlightHub === hub.id ? (
-                    <div className="hub-dependents">
-                      <h3>Stations that depend on this hub</h3>
-                      {listedLineStations.length ? (
-                        <div className="flow-list">
-                          {listedLineStations.map((station) => (
-                            <button
-                              key={station.id}
-                              type="button"
-                              className="flow-station-row"
-                              onClick={() => {
-                                rememberSidebar();
-                                setState((current) =>
-                                  current ? { ...current, selectedId: station.id } : current,
-                                );
-                              }}
-                            >
-                              <span className="flow-main">
-                                <strong>{station.name}</strong>
-                                <span>
-                                  Rank {station.rank} · {station.score.toFixed(1)}
-                                </span>
-                              </span>
-                            </button>
-                          ))}
+                      {highlightHub === hub.id ? (
+                        <div className="hub-dependents">
+                          <h3>Stations that depend on this hub</h3>
+                          {listedLineStations.length ? (
+                            <div className="flow-list">
+                              {listedLineStations.map((station) => (
+                                <button
+                                  key={station.id}
+                                  type="button"
+                                  className="flow-station-row"
+                                  onClick={() => {
+                                    rememberSidebar();
+                                    setState((current) =>
+                                      current ? { ...current, selectedId: station.id } : current,
+                                    );
+                                  }}
+                                >
+                                  <span className="flow-main">
+                                    <strong>{station.name}</strong>
+                                    <span>
+                                      Rank {station.rank} · {station.score.toFixed(1)}
+                                    </span>
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="hint">No station in this view depends on this hub.</p>
+                          )}
+                          {flowScope === "all" && selectedLineStations.length > listedLineStations.length ? (
+                            <p className="hint">
+                              Showing {listedLineStations.length} of {selectedLineStations.length} stations.
+                            </p>
+                          ) : null}
                         </div>
-                      ) : (
-                        <p className="hint">No station in this view depends on this hub.</p>
-                      )}
-                      {flowScope === "all" && selectedLineStations.length > listedLineStations.length ? (
-                        <p className="hint">
-                          Showing {listedLineStations.length} of {selectedLineStations.length} stations.
-                        </p>
                       ) : null}
                     </div>
-                  ) : null}
+                  ))}
                 </div>
-              ))}
-            </div>
-            {flowMap.busRoutes.length ? (
+              </>
+            ) : null}
+            {topologyTab === "stats" && !flowLoading ? (
               <>
-                <h3>Top bus routes</h3>
+                {flowMap.busRoutes.length ? (
+                  <>
+                    <h3>Top bus routes</h3>
+                    <ul className="flow-plain">
+                      {flowMap.busRoutes.map((line) => (
+                        <li key={line.id}>
+                          {line.name} · {Math.round(line.share * 100)}%
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                ) : null}
+                <h3>Busiest corridors</h3>
                 <ul className="flow-plain">
-                  {flowMap.busRoutes.map((line) => (
-                    <li key={line.id}>
-                      {line.name} · {Math.round(line.share * 100)}%
+                  {flowMap.corridors.map((corridor) => (
+                    <li key={`${corridor.line}:${corridor.fromName}:${corridor.toName}`}>
+                      {corridor.name}, {corridor.fromName} to {corridor.toName}
+                      {" · "}
+                      {Math.round(corridor.share * 100)}% peak
+                    </li>
+                  ))}
+                </ul>
+                <h3>Interchanges</h3>
+                <ul className="flow-plain">
+                  {flowMap.interchanges.map((stop) => (
+                    <li key={stop.id}>
+                      {stop.name} · {Math.round(stop.share * 100)}%
                     </li>
                   ))}
                 </ul>
               </>
             ) : null}
-            <h3>Busiest corridors</h3>
-            <ul className="flow-plain">
-              {flowMap.corridors.map((corridor) => (
-                <li key={`${corridor.line}:${corridor.fromName}:${corridor.toName}`}>
-                  {corridor.name}, {corridor.fromName} to {corridor.toName}
-                  {" · "}
-                  {Math.round(corridor.share * 100)}% peak
-                </li>
-              ))}
-            </ul>
-            <h3>Interchanges</h3>
-            <ul className="flow-plain">
-              {flowMap.interchanges.map((stop) => (
-                <li key={stop.id}>
-                  {stop.name} · {Math.round(stop.share * 100)}%
-                </li>
-              ))}
-            </ul>
           </section>
           )}
 

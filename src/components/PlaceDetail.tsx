@@ -1,6 +1,12 @@
 import { useMemo, useState } from "react";
 import type { CityBundle, FactorId, HomeSize, StationRecord } from "../city/schema";
-import { formatKm } from "../scoring/geo";
+import ItineraryCard from "./Itinerary";
+import {
+  buildStreetItinerary,
+  buildTransitItinerary,
+  originNodeId,
+} from "../scoring/itinerary";
+import type { GraphIndex, SearchResult } from "../scoring/travel";
 import {
   CLOSE_COLOURS,
   closeBand,
@@ -14,7 +20,7 @@ import {
   factorValues,
   medianOf,
 } from "../scoring/scoreCompare";
-import { streetSourceLabel, type StreetRoute } from "../scoring/streetRoute";
+import { type StreetRoute } from "../scoring/streetRoute";
 import { displayedMinutes, visibleModes } from "../scoring/visibleModes";
 import {
   BEDROOM_RULES,
@@ -87,11 +93,15 @@ export default function PlaceDetail({
   tab,
   routePoiId,
   streetRoutes,
+  graph,
+  searches,
+  accessMinutes,
   onTab,
   onRoutePoi,
   onClose,
   onSelect,
   onToggleCompare,
+  onHoverStation,
 }: {
   row: AreaScore;
   scores: AreaScore[];
@@ -108,12 +118,17 @@ export default function PlaceDetail({
   tab: DetailTab;
   routePoiId: string;
   streetRoutes: Record<string, StreetRoute>;
+  graph: GraphIndex;
+  searches: Map<string, SearchResult>;
+  accessMinutes: number;
   onTab: (tab: DetailTab) => void;
   onRoutePoi: (id: string) => void;
   onClose: () => void;
   onSelect: (id: string) => void;
   onToggleCompare: () => void;
+  onHoverStation: (id: string | null) => void;
 }) {
+  const [openJourney, setOpenJourney] = useState<string | null>(null);
   const rent = row.station?.rent[flatSize];
   const [storeSort, setStoreSort] = useState<StoreSort>("walk");
   const boroughStations = stations
@@ -214,84 +229,90 @@ export default function PlaceDetail({
           </div>
           {journeys.map((item) => {
             const poi = pois.find((entry) => entry.id === item.poiId);
-            const limit = poi?.maxTravelMin;
+            const limit = poi?.maxTravelMin ?? null;
             const walk = streetRoutes[`${item.poiId}:walk`];
             const cycle = streetRoutes[`${item.poiId}:cycle`];
             const shown = poi ? visibleModes(poi, item.journey, streetRoutes, routePoiId === "all") : [];
-            const hiddenCount =
-              poi && routePoiId === "all"
-                ? visibleModes(poi, item.journey, streetRoutes).length - shown.length
-                : 0;
             const shownModes = item.journey.modes.filter((mode) => shown.includes(mode.mode));
             const ranked = shownModes
               .map((mode) => {
                 const street =
                   mode.mode === "walk" ? walk : mode.mode === "cycle" ? cycle : undefined;
                 const minutes = displayedMinutes(mode.mode, item.journey, street);
-                return minutes == null ? null : { mode, minutes };
+                return minutes == null ? null : { mode: mode.mode, minutes };
               })
-              .filter((row): row is { mode: (typeof shownModes)[number]; minutes: number } => row != null)
+              .filter((entry): entry is { mode: "transit" | "walk" | "cycle"; minutes: number } => entry != null)
               .sort((a, b) => a.minutes - b.minutes);
-            const bestShown = ranked[0]?.mode ?? null;
+            if (!poi || ranked.length === 0) {
+              return (
+                <div className="journey" key={item.poiId}>
+                  <strong>{item.name}</strong>
+                  <p>Nothing is within the time limit.</p>
+                </div>
+              );
+            }
+            const search = searches.get(poi.id);
+            const origin = {
+              lon: row.station?.lon ?? row.area.centroid[0],
+              lat: row.station?.lat ?? row.area.centroid[1],
+              nodeId: row.station?.id,
+            };
+            const cards = ranked.map((entry) => {
+              if (entry.mode === "transit") {
+                if (!search) return null;
+                const nodeId = originNodeId(graph, origin, search);
+                if (!nodeId) return null;
+                return buildTransitItinerary({
+                  graph,
+                  search,
+                  originId: nodeId,
+                  originName: row.name,
+                  destinationName: poi.name,
+                  accessMinutes,
+                  totalMinutes: entry.minutes,
+                });
+              }
+              return buildStreetItinerary({
+                mode: entry.mode,
+                originName: row.name,
+                destinationName: poi.name,
+                minutes: entry.minutes,
+                straightKm: item.journey.straightKm,
+                route: entry.mode === "walk" ? walk : cycle,
+              });
+            });
+            const single = routePoiId !== "all";
             return (
               <div className="journey" key={item.poiId}>
-                <strong>{item.name}</strong>
-                {shownModes.length === 0 ? (
-                  <p>Nothing is within the time limit.</p>
-                ) : (
-                  <>
-                    <p>
-                      Best mode:{" "}
-                      {bestShown
-                        ? bestShown.mode === "walk" && walk
-                          ? streetSourceLabel(walk, "walk")
-                          : bestShown.mode === "cycle" && cycle
-                            ? streetSourceLabel(cycle, "cycle")
-                            : bestShown.label
-                        : "No allowed mode"}
-                      {limit != null ? ` · limit ${limit} min · Pass` : " · no minute limit"}
-                    </p>
-                    <ul>
-                      {shownModes.map((mode) => {
-                        const street =
-                          mode.mode === "walk" ? walk : mode.mode === "cycle" ? cycle : null;
-                        return (
-                          <li key={mode.mode}>
-                            {street
-                              ? streetSourceLabel(street, mode.mode === "cycle" ? "cycle" : "walk")
-                              : mode.label}
-                            {bestShown?.mode === mode.mode ? " · best" : ""}
-                            <br />
-                            <span className="muted">
-                              {mode.mode === "transit"
-                                ? mode.summary
-                                : street?.approximate
-                                  ? "The street router did not answer. The map shows an approximate straight line."
-                                  : street
-                                    ? "The map draws the street path. The ranking still uses the straight-line estimate."
-                                    : mode.summary}
-                            </span>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                    <p className="muted">
-                      {formatKm(item.journey.straightKm)} straight line
-                      {hiddenCount > 0
-                        ? ` · ${hiddenCount} more option${hiddenCount === 1 ? "" : "s"} under ${item.name}`
-                        : ""}
-                    </p>
-                  </>
-                )}
+                {cards.map((itinerary, index) => {
+                  if (!itinerary) return null;
+                  const key = `${item.poiId}:${itinerary.mode}`;
+                  const expanded = single ? index === 0 || openJourney === key : openJourney === key;
+                  return (
+                    <ItineraryCard
+                      key={key}
+                      destination={item.name}
+                      itinerary={itinerary}
+                      limitMin={limit}
+                      originName={row.name}
+                      expanded={expanded}
+                      onToggle={
+                        single && index === 0
+                          ? undefined
+                          : () => setOpenJourney((current) => (current === key ? null : key))
+                      }
+                      onHoverStation={onHoverStation}
+                    />
+                  );
+                })}
+                {!single ? (
+                  <button type="button" className="ghost" onClick={() => onRoutePoi(item.poiId)}>
+                    Open {item.name}
+                  </button>
+                ) : null}
               </div>
             );
           })}
-          <p className="muted">
-            Rail rides follow OpenStreetMap track geometry in the official line colours. Bus
-            rides use TfL bus red. Walk legs are dashed. A white dot marks a change. All shows
-            the fastest route to each place. Pick one place to see every option within its
-            time limit.
-          </p>
         </section>
       )}
 

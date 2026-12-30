@@ -1,6 +1,5 @@
 import type { EdgeShapes, LineShapes } from "../city/routeSchema";
 import type { Poi } from "../state/types";
-import type { AreaScore } from "./score";
 import { lineColour } from "./lineColours";
 import { edgeGeometry, sliceAlongStations, sliceLine, straight, type Coord } from "./shapes";
 import type { GraphIndex, SearchResult } from "./travel";
@@ -44,6 +43,14 @@ export interface FlowStation {
   rank: number;
   score: number;
   weight: number;
+  lon: number;
+  lat: number;
+}
+
+export interface FlowStationInput {
+  id: string;
+  name: string;
+  score: number;
   lon: number;
   lat: number;
 }
@@ -409,20 +416,17 @@ function heatColour(t: number): string {
 export function buildFlowMap(args: {
   pois: Poi[];
   searches: SearchResult[];
-  stations: AreaScore[];
+  stations: FlowStationInput[];
   graph: GraphIndex;
   shapes: LineShapes | null;
   edgeShapes: EdgeShapes | null;
-  scope: "candidates" | "all";
   weightByScore: boolean;
   poiId: string | null;
 }): FlowMapResult {
   const pois = args.pois
     .map((poi, index) => ({ poi, search: args.searches[index] }))
     .filter((item) => item.poi.modes.transit && item.search && (!args.poiId || item.poi.id === args.poiId));
-  const stations = args.stations.filter((row) =>
-    args.scope === "all" ? row.kind === "station" : row.kind === "station" && !row.excluded,
-  );
+  const stations = args.stations;
 
   const edgeUsage = new Map<string, FlowEdge>();
   const lineTrips = new Map<string, number>();
@@ -560,8 +564,8 @@ export function buildFlowMap(args: {
           rank: rankById.get(id) ?? 0,
           score: row?.score ?? 0,
           weight,
-          lon: node?.lon ?? row?.station?.lon ?? 0,
-          lat: node?.lat ?? row?.station?.lat ?? 0,
+          lon: row?.lon ?? node?.lon ?? 0,
+          lat: row?.lat ?? node?.lat ?? 0,
         };
       })
       .sort((a, b) => a.rank - b.rank || b.score - a.score);
