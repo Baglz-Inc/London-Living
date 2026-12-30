@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type DragEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import type { GroceryBundle } from "./city/grocerySchema";
 import type { BusGraph, LineShapes } from "./city/routeSchema";
 import type {
@@ -15,6 +15,8 @@ import MapView from "./components/MapView";
 import PlaceDetail from "./components/PlaceDetail";
 import ModeToggles from "./components/ModeToggles";
 import { buildDrawnRoutes } from "./scoring/drawRoutes";
+import { haversineKm } from "./scoring/geo";
+import { clearlyOverLimit } from "./scoring/visibleModes";
 import { summariseGroceries, type GrocerySummary } from "./scoring/grocery";
 import { derivedFactorWeights, moveItem, rocPercent } from "./scoring/priority";
 import { scoreAreas, scoreStations, type AreaScore } from "./scoring/score";
@@ -70,6 +72,15 @@ export default function App() {
   const [focusNonce, setFocusNonce] = useState(0);
   const [dragPoi, setDragPoi] = useState<number | null>(null);
   const [dragFactor, setDragFactor] = useState<number | null>(null);
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  const sidebarScroll = useRef(0);
+  const hadSelection = useRef(false);
+
+  const rememberSidebar = () => {
+    if (!hadSelection.current && sidebarRef.current) {
+      sidebarScroll.current = sidebarRef.current.scrollTop;
+    }
+  };
 
   useEffect(() => {
     Promise.all([
@@ -239,10 +250,12 @@ export default function App() {
     return buildDrawnRoutes({
       origin,
       pois: withPoiWeights(state.pois),
+      journeys: new Map(selected.poiJourneys.map((item) => [item.poiId, item.journey])),
       graph,
       searches: drawSearches,
       shapes: lineShapes,
       street: new Map(Object.entries(streetRoutes)),
+      streetRecord: streetRoutes,
       focusPoiId: routePoiId === "all" ? null : routePoiId,
     });
   }, [selected, graph, state, drawSearches, lineShapes, streetRoutes, routePoiId]);
@@ -251,6 +264,27 @@ export default function App() {
     setDetailTab("routes");
     setRoutePoiId("all");
     setStreetRoutes({});
+  }, [state?.selectedId]);
+
+  useEffect(() => {
+    const node = sidebarRef.current;
+    if (!node) return;
+    if (state?.selectedId && !hadSelection.current) {
+      node.scrollTop = 0;
+      hadSelection.current = true;
+    } else if (!state?.selectedId && hadSelection.current) {
+      node.scrollTop = sidebarScroll.current;
+      hadSelection.current = false;
+    }
+  }, [state?.selectedId]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || !state?.selectedId) return;
+      setState((current) => (current ? { ...current, selectedId: null } : current));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, [state?.selectedId]);
 
   useEffect(() => {
@@ -268,7 +302,8 @@ export default function App() {
     };
 
     pois.forEach((poi, index) => {
-      if (poi.modes.walk) {
+      const straightKm = haversineKm(origin.lon, origin.lat, poi.lon, poi.lat);
+      if (poi.modes.walk && !clearlyOverLimit(poi, "walk", straightKm)) {
         const key = `${poi.id}:walk`;
         const cached = cachedStreetRoute(origin, poi, "walk");
         if (cached) remember(key, cached);
@@ -277,7 +312,7 @@ export default function App() {
           jobs.push(fetchStreetRoute(origin, poi, "walk").then((route) => remember(key, route)));
         }
       }
-      if (poi.modes.cycle) {
+      if (poi.modes.cycle && !clearlyOverLimit(poi, "cycle", straightKm)) {
         const key = `${poi.id}:cycle`;
         const cached = cachedStreetRoute(origin, poi, "cycle");
         if (cached) remember(key, cached);
@@ -286,7 +321,12 @@ export default function App() {
           jobs.push(fetchStreetRoute(origin, poi, "cycle").then((route) => remember(key, route)));
         }
       }
-      if (poi.modes.transit) {
+      const transitMinutes = selected.poiJourneys.find((item) => item.poiId === poi.id)?.journey.modes.find((mode) => mode.mode === "transit")?.minutes;
+      const transitOver =
+        poi.maxTravelMin != null &&
+        transitMinutes != null &&
+        Math.round(transitMinutes) > poi.maxTravelMin;
+      if (poi.modes.transit && !transitOver) {
         const search = drawSearches[index];
         const nodeId =
           "nodeId" in origin && origin.nodeId
@@ -522,9 +562,10 @@ export default function App() {
               routeBounds={drawnRoutes.bounds}
               routeFitKey={`${state.selectedId ?? ""}:${routePoiId}:${detailTab}:${Object.keys(streetRoutes).length}`}
               fitPlace={detailTab !== "routes"}
-              onSelect={(id) =>
-                setState((current) => (current ? { ...current, selectedId: id } : current))
-              }
+              onSelect={(id) => {
+                rememberSidebar();
+                setState((current) => (current ? { ...current, selectedId: id } : current));
+              }}
               onHover={setHoverId}
               onPlace={(lat, lon) => addPoi({ name: "Dropped pin", lat, lon })}
               onMovePoi={(id, lat, lon) => setPoi(id, { lat, lon })}
@@ -616,7 +657,10 @@ export default function App() {
               Grocery stores
             </label>
           </div>
-          {selected && (
+        </section>
+
+        <aside className="sidebar" ref={sidebarRef}>
+          {selected ? (
             <PlaceDetail
               row={selected}
               scores={stationScores}
@@ -647,10 +691,8 @@ export default function App() {
               }
               onToggleCompare={() => toggleCompare(selected.id)}
             />
-          )}
-        </section>
-
-        <aside className="sidebar">
+          ) : (
+          <>
           <section className="card">
             <h2>Presets</h2>
             <div className="presets">
@@ -929,6 +971,9 @@ export default function App() {
                 ))}
               </select>
             </label>
+            <p className="weight-note">
+              Rent caps keep an area when its cheaper quarter of listings (lower quartile) is within budget.
+            </p>
             <label className="field">
               Maximum rent per bed (£/bed/mo)
               <input
@@ -1019,11 +1064,12 @@ export default function App() {
                   }`}
                   onMouseEnter={() => setHoverId(row.id)}
                   onMouseLeave={() => setHoverId(null)}
-                  onClick={() =>
+                  onClick={() => {
+                    rememberSidebar();
                     setState((current) =>
                       current ? { ...current, selectedId: row.id } : current,
-                    )
-                  }
+                    );
+                  }}
                 >
                   <span>{row.excluded ? "–" : index + 1}</span>
                   <span>
@@ -1082,6 +1128,8 @@ export default function App() {
             </ul>
             <p>Grocery build date: {groceries.builtAt}.</p>
           </section>
+          </>
+          )}
         </aside>
       </div>
     </div>

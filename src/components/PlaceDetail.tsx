@@ -15,6 +15,7 @@ import {
   medianOf,
 } from "../scoring/scoreCompare";
 import { streetSourceLabel, type StreetRoute } from "../scoring/streetRoute";
+import { displayedMinutes, visibleModes } from "../scoring/visibleModes";
 import {
   BEDROOM_RULES,
   FACTOR_LABELS,
@@ -147,7 +148,7 @@ export default function PlaceDetail({
   }, [row.grocery, storeSort]);
 
   return (
-    <aside className="detail-drawer" aria-label={`${row.name} details`} key={row.id}>
+    <section className="detail-drawer" aria-label={`${row.name} details`} key={row.id}>
       <div className="detail-head">
         <div>
           <p className="muted">{row.kind === "station" ? row.station?.boroughName : "Borough"}</p>
@@ -159,7 +160,7 @@ export default function PlaceDetail({
           </p>
         </div>
         <button className="ghost" type="button" onClick={onClose}>
-          Close
+          Back
         </button>
       </div>
       {row.exclusionReasons.map((reason) => (
@@ -216,49 +217,70 @@ export default function PlaceDetail({
             const limit = poi?.maxTravelMin;
             const walk = streetRoutes[`${item.poiId}:walk`];
             const cycle = streetRoutes[`${item.poiId}:cycle`];
-            const best = item.journey.best;
-            const pass =
-              limit == null || best == null ? null : Math.round(best.minutes) <= limit;
+            const shown = poi ? visibleModes(poi, item.journey, streetRoutes) : [];
+            const shownModes = item.journey.modes.filter((mode) => shown.includes(mode.mode));
+            const ranked = shownModes
+              .map((mode) => {
+                const street =
+                  mode.mode === "walk" ? walk : mode.mode === "cycle" ? cycle : undefined;
+                const minutes = displayedMinutes(mode.mode, item.journey, street);
+                return minutes == null ? null : { mode, minutes };
+              })
+              .filter((row): row is { mode: (typeof shownModes)[number]; minutes: number } => row != null)
+              .sort((a, b) => a.minutes - b.minutes);
+            const bestShown = ranked[0]?.mode ?? null;
             return (
               <div className="journey" key={item.poiId}>
                 <strong>{item.name}</strong>
-                <p>
-                  Best mode: {best ? best.label : "No allowed mode"}
-                  {limit != null
-                    ? ` · limit ${limit} min · ${pass ? "Pass" : "Fail"}`
-                    : " · no minute limit"}
-                </p>
-                <ul>
-                  {item.journey.modes.map((mode) => {
-                    const street =
-                      mode.mode === "walk" ? walk : mode.mode === "cycle" ? cycle : null;
-                    return (
-                      <li key={mode.mode}>
-                        {street
-                          ? streetSourceLabel(street, mode.mode === "cycle" ? "cycle" : "walk")
-                          : mode.label}
-                        {best?.mode === mode.mode ? " · best" : ""}
-                        <br />
-                        <span className="muted">
-                          {mode.mode === "transit"
-                            ? mode.summary
-                            : street?.approximate
-                              ? "The street router did not answer. The map shows an approximate straight line."
-                              : street
-                                ? "The map draws the street path. The ranking still uses the straight-line estimate."
-                                : mode.summary}
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
-                <p className="muted">{formatKm(item.journey.straightKm)} straight line</p>
+                {shownModes.length === 0 ? (
+                  <p>Nothing is within the time limit.</p>
+                ) : (
+                  <>
+                    <p>
+                      Best mode:{" "}
+                      {bestShown
+                        ? bestShown.mode === "walk" && walk
+                          ? streetSourceLabel(walk, "walk")
+                          : bestShown.mode === "cycle" && cycle
+                            ? streetSourceLabel(cycle, "cycle")
+                            : bestShown.label
+                        : "No allowed mode"}
+                      {limit != null ? ` · limit ${limit} min · Pass` : " · no minute limit"}
+                    </p>
+                    <ul>
+                      {shownModes.map((mode) => {
+                        const street =
+                          mode.mode === "walk" ? walk : mode.mode === "cycle" ? cycle : null;
+                        return (
+                          <li key={mode.mode}>
+                            {street
+                              ? streetSourceLabel(street, mode.mode === "cycle" ? "cycle" : "walk")
+                              : mode.label}
+                            {bestShown?.mode === mode.mode ? " · best" : ""}
+                            <br />
+                            <span className="muted">
+                              {mode.mode === "transit"
+                                ? mode.summary
+                                : street?.approximate
+                                  ? "The street router did not answer. The map shows an approximate straight line."
+                                  : street
+                                    ? "The map draws the street path. The ranking still uses the straight-line estimate."
+                                    : mode.summary}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    <p className="muted">{formatKm(item.journey.straightKm)} straight line</p>
+                  </>
+                )}
               </div>
             );
           })}
           <p className="muted">
-            Rail rides follow TfL line geometry in the official line colours. Bus rides use
-            TfL bus red. Walk legs are dashed. A white dot marks a change.
+            Rail rides follow OpenStreetMap track geometry in the official line colours. Bus
+            rides use TfL bus red. Walk legs are dashed. A white dot marks a change. The map
+            and this list show only the modes that stay within the pin time limit.
           </p>
         </section>
       )}
@@ -520,7 +542,7 @@ export default function PlaceDetail({
       <button className="ghost" type="button" onClick={onToggleCompare}>
         {compareIds.includes(row.id) ? "Remove from compare" : "Add to compare"}
       </button>
-    </aside>
+    </section>
   );
 }
 

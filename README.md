@@ -28,7 +28,8 @@ npm run preview
 - You can switch the map between Stations and Boroughs.
 - The station view draws a Voronoi zone around each station. The zone stops at 1.35 km and at the Greater London boundary.
 - You can switch the map between 2D and 3D. In 3D, the zone height follows the score. The 3D view hides the station dots.
-- Click a zone, a station, a borough, or a ranking row to open the detail panel. The map draws the routes from that place to the pins.
+- Click a zone, a station, a borough, or a ranking row to open the details in the right sidebar. The map draws the routes from that place to the pins.
+- When a place is selected, the map hides the other zones and the other station dots. The selected zone fill becomes lighter so the routes stay readable. Back or Esc returns to the previous sidebar view and keeps the sidebar scroll position.
 - Focus results zooms to the qualifying stations and the pins. All London zooms out to Greater London.
 - The map zooms to the results when you apply a preset, move a pin, or change a travel or budget limit.
 - You can show or hide the borough lines and the station dots.
@@ -87,13 +88,15 @@ Transit time uses Dijkstra search on `public/data/london/transit-graph.json` and
 - Bus edges use TfL route sequences. The ride time uses the stop-to-stop distance at 14 km/h.
 - A rail station links to bus stops within 320 m.
 
-The map draws the transit path along TfL line geometry. Each rail line uses its official colour. A bus leg uses TfL bus red. A walk leg is dashed. A white dot marks a change. The Routes tab has an All chip and one chip for each pin. A pin chip highlights that pin and fits the map to its routes. The route legend names the line colours, the bus colour, the walk style, the cycle style, and the approximate style.
+The map draws the transit path along OpenStreetMap track geometry. The TfL Unified API route sequences are schematic. Victoria has 16 points for the whole line. TfL does not publish detailed Underground shapefiles. The bundled file `public/data/london/line-shapes.json` uses stitched OpenStreetMap route relations. The 30 December 2026 build covers the Tube lines, the Elizabeth line, the DLR, the six Overground lines, Tramlink, the National Rail operators in the station graph, and all 673 bus routes in the bus graph. The build simplifies each shape with an 8 m tolerance. Each rail line uses its official colour. A bus leg uses TfL bus red. A walk leg is dashed. A white dot marks a change. The Routes tab has an All chip and one chip for each pin. A pin chip shows that pin and fits the map to its visible routes. The route legend names the line colours, the bus colour, the walk style, the cycle style, and the approximate style.
 
 The map draws a route only for a mode that is on for that pin. The Hockey pin has cycling off, so the map draws no cycle route to Alexandra Palace.
 
+The Routes tab and the map show a mode only when its displayed time is within the pin time limit. The displayed time is the street-route time for walking and cycling when that route is available. Otherwise it is the journey time. A 3 hour walk does not appear when the pin limit is 45 minutes. The app does not fetch a street route when the straight-line lower bound is already over the limit. If no mode is within the limit, the panel shows one line: Nothing is within the time limit. The map then draws no route for that pin. If a pin has no time limit, the map and the Routes tab show only the fastest mode. This display rule does not change the score.
+
 ## Detail panel
 
-The detail panel opens when you click a zone, a station, a borough, or a ranking row. The panel has four tabs. Routes is the first tab.
+The details open in the right sidebar when you click a zone, a station, a borough, or a ranking row. The sidebar replaces the ranking list. The details have four tabs. Routes is the first tab. Back or Esc restores the ranking list.
 
 - Routes shows the journeys and the pin chips.
 - Groceries lists stores within 800 m.
@@ -170,7 +173,8 @@ The files in `public/data/london/` come from `scripts/fetch-london-data.py` and 
 | Green cover | GLA Green Cover | 2024 |
 | Borough PTAL | TfL | 2015 |
 | Station coordinates and line links | TfL route sequences | Download date of the data build |
-| Bus stops, route sequences, and line geometry | TfL Unified API | Download date of the data build |
+| Bus stops and route sequences | TfL Unified API | Download date of the data build |
+| Rail and bus track geometry | OpenStreetMap route relations via Overpass | 30 December 2026 |
 | Tube running times | TfL FOI inter-station database | 2011 |
 | Listing asking rents | Combined public Rightmove, Zoopla, OpenRent, SpareRoom, and OnTheMarket files | March 2023 to December 2026 |
 | London private rent price index | ONS Price Index of Private Rents | November 2026 |
@@ -190,6 +194,7 @@ To rebuild the local data files:
 ```bash
 python3 -m pip install -r scripts/requirements.txt
 python3 scripts/fetch-london-data.py
+python3 scripts/build_line_geometry.py
 ```
 
 The rebuild needs network access. After the rebuild, the site still runs with no runtime data API.
@@ -203,7 +208,7 @@ The London files follow a city schema:
 - `public/data/<city>/stations.json` holds station hubs.
 - `public/data/<city>/transit-graph.json` holds the station graph.
 - `public/data/<city>/bus-graph.json` holds bus stops, bus edges, and station links.
-- `public/data/<city>/line-shapes.json` holds TfL line geometry for the route draw.
+- `public/data/<city>/line-shapes.json` holds OpenStreetMap track geometry for the route draw.
 - `public/data/<city>/groceries.json` holds grocery stores and opening hours.
 - `public/data/<city>/rent-sources.json` lists the rental listing datasets.
 

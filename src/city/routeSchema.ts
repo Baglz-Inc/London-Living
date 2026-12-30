@@ -1,5 +1,5 @@
 export interface LineShapes {
-  schemaVersion: 1;
+  schemaVersion: 1 | 2;
   builtAt: string;
   source: string;
   lines: Record<string, number[][][]>;

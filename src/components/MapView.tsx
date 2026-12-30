@@ -47,6 +47,7 @@ interface MapViewProps {
 
 const BASE_STYLE = {
   version: 8 as const,
+  glyphs: "https://fonts.openmaptiles.org/{fontstack}/{range}.pbf",
   sources: {
     base: {
       type: "raster" as const,
@@ -142,15 +143,21 @@ export default function MapView({
     }, 0);
     return () => window.clearTimeout(handle);
   }, [stations, geometry]);
-  const paintedZones = useMemo(
-    () => paintZones(voronoi, scoreById, range, selectedId, hoverId),
-    [voronoi, scoreById, range, selectedId, hoverId],
-  );
+  const paintedZones = useMemo(() => {
+    const painted = paintZones(voronoi, scoreById, range, selectedId, hoverId);
+    if (!selectedId || view !== "stations") return painted;
+    return {
+      ...painted,
+      features: painted.features.filter((feature) => feature.properties.id === selectedId),
+    };
+  }, [voronoi, scoreById, range, selectedId, hoverId, view]);
 
   const boroughData = useMemo<GeoJSON.FeatureCollection>(() => {
     return {
       type: "FeatureCollection",
-      features: geometry.features.map((feature) => {
+      features: geometry.features
+        .filter((feature) => view !== "boroughs" || !selectedId || feature.properties.id === selectedId)
+        .map((feature) => {
         const row = scoreById.get(feature.properties.id);
         const excluded = Boolean(row?.excluded);
         const score = row?.score ?? 0;
@@ -163,17 +170,20 @@ export default function MapView({
             excluded,
             color: scoreColour(score, excluded, range),
             height: scoreHeight(score, excluded),
+            active: feature.properties.id === selectedId,
           },
           geometry: feature.geometry,
         };
       }),
     };
-  }, [geometry, scoreById, range]);
+  }, [geometry, scoreById, range, view, selectedId]);
 
   const stationData = useMemo<GeoJSON.FeatureCollection>(() => {
     return {
       type: "FeatureCollection",
-      features: stations.map((station) => {
+      features: stations
+        .filter((station) => !selectedId || station.id === selectedId)
+        .map((station) => {
         const row = scoreById.get(station.id);
         const excluded = Boolean(row?.excluded);
         const score = row?.score ?? 0;
@@ -189,7 +199,7 @@ export default function MapView({
           },
           geometry: { type: "Point", coordinates: [station.lon, station.lat] },
         };
-      }),
+        }),
     };
   }, [stations, scoreById, range, selectedId, hoverId]);
 
@@ -294,7 +304,7 @@ export default function MapView({
         source: "boroughs",
         paint: {
           "fill-color": ["get", "color"],
-          "fill-opacity": 0.72,
+          "fill-opacity": ["case", ["get", "active"], 0.28, 0.72],
         },
       });
       map.addLayer({
@@ -304,7 +314,7 @@ export default function MapView({
         paint: {
           "fill-extrusion-color": ["get", "color"],
           "fill-extrusion-height": ["get", "height"],
-          "fill-extrusion-opacity": 0.88,
+          "fill-extrusion-opacity": ["case", ["get", "active"], 0.35, 0.88],
         },
       });
       map.addLayer({
@@ -325,6 +335,8 @@ export default function MapView({
           "fill-color": ["get", "color"],
           "fill-opacity": [
             "case",
+            ["get", "active"],
+            0.28,
             ["get", "excluded"],
             0.42,
             ["get", "lowConfidence"],
@@ -343,6 +355,8 @@ export default function MapView({
           "fill-extrusion-base": 0,
           "fill-extrusion-opacity": [
             "case",
+            ["get", "active"],
+            0.35,
             ["get", "lowConfidence"],
             0.55,
             0.9,
@@ -359,14 +373,45 @@ export default function MapView({
         },
       });
       map.addLayer({
+        id: "route-casing",
+        type: "line",
+        source: "routes",
+        filter: ["==", ["get", "dashed"], false],
+        paint: {
+          "line-color": "#ffffff",
+          "line-width": 8,
+          "line-opacity": 0.95,
+          "line-offset": ["get", "offset"],
+        },
+      });
+      map.addLayer({
         id: "route-solid",
         type: "line",
         source: "routes",
         filter: ["==", ["get", "dashed"], false],
         paint: {
           "line-color": ["get", "color"],
-          "line-width": 4,
-          "line-opacity": 0.92,
+          "line-width": 4.5,
+          "line-opacity": 0.96,
+          "line-offset": ["get", "offset"],
+        },
+      });
+      map.addLayer({
+        id: "route-labels",
+        type: "symbol",
+        source: "routes",
+        filter: ["==", ["get", "dashed"], false],
+        layout: {
+          "symbol-placement": "line",
+          "text-field": ["get", "label"],
+          "text-size": 11,
+          "text-font": ["Open Sans Regular"],
+          "text-offset": [0, 0.8],
+        },
+        paint: {
+          "text-color": "#163038",
+          "text-halo-color": "#ffffff",
+          "text-halo-width": 1.4,
         },
       });
       map.addLayer({
@@ -510,14 +555,20 @@ export default function MapView({
     const flat = dimension === "2d";
     setVisible(map, "borough-fill", view === "boroughs" && flat);
     setVisible(map, "borough-extrusion", view === "boroughs" && !flat);
-    setVisible(map, "borough-line", showBoundaries || view === "boroughs");
+    setVisible(
+      map,
+      "borough-line",
+      (showBoundaries || view === "boroughs") && (!selectedId || view === "boroughs"),
+    );
     setVisible(map, "zone-fill", stationsView && flat);
     setVisible(map, "zone-extrusion", stationsView && !flat);
     setVisible(map, "zone-line", stationsView);
     setVisible(map, "station-dots", stationsView && showStationDots && flat);
     setVisible(map, "grocery-dots", showGroceries);
+    setVisible(map, "route-casing", routes.features.length > 0);
     setVisible(map, "route-solid", routes.features.length > 0);
     setVisible(map, "route-dash", routes.features.length > 0);
+    setVisible(map, "route-labels", routes.features.length > 0);
     setVisible(map, "route-changes", routeChanges.features.length > 0);
   }, [
     boroughData,
@@ -531,6 +582,7 @@ export default function MapView({
     showBoundaries,
     showStationDots,
     showGroceries,
+    selectedId,
     ready,
   ]);
 
@@ -602,7 +654,7 @@ export default function MapView({
           [routeBounds[2], routeBounds[3]],
         ],
         {
-          padding: { top: 88, bottom: 80, left: 48, right: 460 },
+          padding: { top: 88, bottom: 110, left: 56, right: 48 },
           duration: 700,
           maxZoom: 14.2,
           pitch,

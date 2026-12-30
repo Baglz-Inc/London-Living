@@ -1,24 +1,10 @@
 import type { LineShapes } from "../city/routeSchema";
-import type { Poi } from "../state/types";
+import type { Poi, TravelMode } from "../state/types";
 import { lineColour } from "./lineColours";
-import { sliceLine, straight, type Coord } from "./shapes";
+import { sliceAlongStations, straight, type Coord } from "./shapes";
 import type { StreetRoute } from "./streetRoute";
-import { transitLegs, type GraphIndex, type SearchResult } from "./travel";
-
-export interface RouteFeatureProps {
-  poiId: string;
-  kind: "ride" | "bus" | "walk" | "cycle" | "approx";
-  color: string;
-  dashed: boolean;
-  label: string;
-}
-
-export interface ChangePoint {
-  poiId: string;
-  lon: number;
-  lat: number;
-  label: string;
-}
+import { transitLegs, type GraphIndex, type Journey, type SearchResult } from "./travel";
+import { visibleModes } from "./visibleModes";
 
 export interface DrawnRoutes {
   lines: GeoJSON.FeatureCollection;
@@ -28,7 +14,7 @@ export interface DrawnRoutes {
 
 function lineFeature(
   coordinates: Coord[],
-  props: RouteFeatureProps,
+  props: Record<string, string | number | boolean>,
 ): GeoJSON.Feature {
   return {
     type: "Feature",
@@ -56,22 +42,29 @@ function extendBounds(
 export function buildDrawnRoutes(args: {
   origin: { id: string; lon: number; lat: number; nodeId?: string };
   pois: Poi[];
+  journeys: Map<string, Journey>;
   graph: GraphIndex;
   searches: SearchResult[];
   shapes: LineShapes | null;
   street: Map<string, StreetRoute>;
+  streetRecord: Record<string, StreetRoute>;
   focusPoiId: string | null;
 }): DrawnRoutes {
   const features: GeoJSON.Feature[] = [];
   const changes: GeoJSON.Feature[] = [];
   let bounds: [number, number, number, number] | null = null;
   const originNode = args.origin.nodeId ?? args.origin.id;
+  const visiblePois = args.pois.filter((poi) => !args.focusPoiId || args.focusPoiId === poi.id);
 
-  args.pois.forEach((poi, index) => {
-    if (args.focusPoiId && args.focusPoiId !== poi.id) return;
+  visiblePois.forEach((poi) => {
+    const index = args.pois.findIndex((item) => item.id === poi.id);
     const search = args.searches[index];
+    const journey = args.journeys.get(poi.id);
+    if (!journey) return;
+    const modes = new Set<TravelMode>(visibleModes(poi, journey, args.streetRecord));
+    const offset = args.focusPoiId ? 0 : (index - (args.pois.length - 1) / 2) * 3;
 
-    if (poi.modes.transit && search) {
+    if (modes.has("transit") && search) {
       const path = transitLegs(originNode, search);
       if (path) {
         const board = args.graph.nodes.get(path.boardId);
@@ -88,61 +81,89 @@ export function buildDrawnRoutes(args: {
               color: lineColour("walk"),
               dashed: true,
               label: "Walk",
+              offset,
             }),
           );
           bounds = extendBounds(bounds, coords);
         }
+
+        let cursor = 0;
         let previousLine: string | null = null;
-        for (const leg of path.legs) {
+        while (cursor < path.legs.length) {
+          const leg = path.legs[cursor];
           const from = args.graph.nodes.get(leg.fromId);
-          const to = args.graph.nodes.get(leg.toId);
-          if (!from || !to) continue;
-          if (leg.kind === "walk") {
-            const coords = straight(from, to);
-            features.push(
-              lineFeature(coords, {
-                poiId: poi.id,
-                kind: "walk",
-                color: lineColour("walk"),
-                dashed: true,
-                label: "Walk",
-              }),
-            );
-            bounds = extendBounds(bounds, coords);
-            previousLine = null;
-            changes.push({
-              type: "Feature",
-              properties: { poiId: poi.id, label: from.name },
-              geometry: { type: "Point", coordinates: [from.lon, from.lat] },
-            });
+          if (!from) {
+            cursor += 1;
             continue;
           }
-          const sliced = sliceLine(
+          if (leg.kind === "walk") {
+            const to = args.graph.nodes.get(leg.toId);
+            if (to) {
+              const coords = straight(from, to);
+              features.push(
+                lineFeature(coords, {
+                  poiId: poi.id,
+                  kind: "walk",
+                  color: lineColour("walk"),
+                  dashed: true,
+                  label: "Walk",
+                  offset: 0,
+                }),
+              );
+              bounds = extendBounds(bounds, coords);
+              changes.push({
+                type: "Feature",
+                properties: { poiId: poi.id, label: from.name },
+                geometry: { type: "Point", coordinates: [from.lon, from.lat] },
+              });
+            }
+            previousLine = null;
+            cursor += 1;
+            continue;
+          }
+
+          const stations = [from];
+          let end = cursor;
+          while (
+            end < path.legs.length &&
+            path.legs[end].kind === "ride" &&
+            path.legs[end].line === leg.line
+          ) {
+            const next = args.graph.nodes.get(path.legs[end].toId);
+            if (next) stations.push(next);
+            end += 1;
+          }
+          const sliced = sliceAlongStations(
             args.shapes?.lines[leg.line ?? ""] as Coord[][] | undefined,
-            from,
-            to,
+            stations,
           );
-          const coords = sliced ?? straight(from, to);
+          const coords =
+            sliced ??
+            stations.map((station) => [station.lon, station.lat] as Coord);
           const bus = Boolean(leg.line?.startsWith("bus-"));
+          const label = args.graph.lineName.get(leg.line ?? "") ?? leg.line ?? "Ride";
           features.push(
             lineFeature(coords, {
               poiId: poi.id,
               kind: bus ? "bus" : sliced ? "ride" : "approx",
               color: sliced ? lineColour(leg.line) : lineColour("approx"),
               dashed: !sliced,
-              label: args.graph.lineName.get(leg.line ?? "") ?? leg.line ?? "Ride",
+              label,
+              offset,
             }),
           );
           bounds = extendBounds(bounds, coords);
           if (previousLine && leg.line && previousLine !== leg.line) {
             changes.push({
               type: "Feature",
-              properties: { poiId: poi.id, label: `Change at ${from.name}` },
+              properties: { poiId: poi.id, label: from.name },
               geometry: { type: "Point", coordinates: [from.lon, from.lat] },
             });
           }
           previousLine = leg.line;
+          cursor = end;
         }
+
         const alight = args.graph.nodes.get(path.alightId);
         if (alight) {
           const street = args.street.get(`${poi.id}:transit-walk`);
@@ -154,6 +175,7 @@ export function buildDrawnRoutes(args: {
               color: street && !street.approximate ? lineColour("walk") : lineColour("approx"),
               dashed: true,
               label: street && !street.approximate ? "Walk" : "Approximate walk",
+              offset: 0,
             }),
           );
           bounds = extendBounds(bounds, coords);
@@ -161,7 +183,7 @@ export function buildDrawnRoutes(args: {
       }
     }
 
-    if (poi.modes.walk) {
+    if (modes.has("walk")) {
       const street = args.street.get(`${poi.id}:walk`);
       const coords = street?.coordinates ?? straight(args.origin, poi);
       features.push(
@@ -171,11 +193,12 @@ export function buildDrawnRoutes(args: {
           color: street && !street.approximate ? lineColour("walk") : lineColour("approx"),
           dashed: true,
           label: "Walk",
+          offset: 0,
         }),
       );
       bounds = extendBounds(bounds, coords);
     }
-    if (poi.modes.cycle) {
+    if (modes.has("cycle")) {
       const street = args.street.get(`${poi.id}:cycle`);
       const coords = street?.coordinates ?? straight(args.origin, poi);
       features.push(
@@ -185,6 +208,7 @@ export function buildDrawnRoutes(args: {
           color: street && !street.approximate ? lineColour("cycle") : lineColour("approx"),
           dashed: !(street && !street.approximate),
           label: "Cycle",
+          offset: 0,
         }),
       );
       bounds = extendBounds(bounds, coords);

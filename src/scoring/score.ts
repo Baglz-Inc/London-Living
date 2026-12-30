@@ -117,6 +117,14 @@ function compoundScore(factors: FactorScore[]): number {
   return Math.round(compound * 1000) / 10;
 }
 
+// Value hunting: an area passes the rent cap when its lower quartile is within
+// budget. The typical estimate is the fallback when no quartile exists, and
+// also lets an area pass when it is already under the cap.
+function budgetRent(typical: number | null, lowerQuartile: number | null | undefined): number | null {
+  if (lowerQuartile == null) return typical;
+  return typical == null ? lowerQuartile : Math.min(typical, lowerQuartile);
+}
+
 function applyLimits(
   pois: Poi[],
   journeys: PoiJourney[],
@@ -131,12 +139,12 @@ function applyLimits(
   const reasons: string[] = [];
   if (maxRent != null && rentMonthly != null && rentMonthly > maxRent) {
     reasons.push(
-      `Monthly rent is £${Math.round(rentMonthly)} and is above the £${Math.round(maxRent)} cap.`,
+      `Lower-end monthly rent is £${Math.round(rentMonthly)} and is above the £${Math.round(maxRent)} cap.`,
     );
   }
   if (maxPerBed != null && rentPerBed != null && rentPerBed > maxPerBed) {
     reasons.push(
-      `Rent per bed is £${Math.round(rentPerBed)} and is above the £${Math.round(maxPerBed)} cap.`,
+      `Lower-end rent per bed is £${Math.round(rentPerBed)} and is above the £${Math.round(maxPerBed)} cap.`,
     );
   }
   for (const poi of pois) {
@@ -288,8 +296,13 @@ export function scoreAreas(
       pois,
       poiJourneys,
       constraintMode,
-      rentMonthly,
-      rentPerBed,
+      budgetRent(rentMonthly, area.rent[flatSize]?.lowerQuartile),
+      budgetRent(
+        rentPerBed,
+        area.rent[flatSize]?.lowerQuartile != null
+          ? (area.rent[flatSize]?.lowerQuartile as number) / beds
+          : null,
+      ),
       maxRent,
       maxPerBed,
       grocery,
@@ -417,8 +430,11 @@ export function scoreStations(
       pois,
       poiJourneys,
       constraintMode,
-      rentMonthly,
-      rentPerBed,
+      budgetRent(
+        rentMonthly,
+        rent?.perBedQ1 != null ? rent.perBedQ1 * (rent.bedsDivisor || 1) : null,
+      ),
+      budgetRent(rentPerBed, rent?.perBedQ1),
       maxRent,
       maxPerBed,
       grocery,

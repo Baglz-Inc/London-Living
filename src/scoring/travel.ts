@@ -289,7 +289,6 @@ function summarise(stationId: string, result: SearchResult, index: GraphIndex): 
       }
     }
   }
-  lines.reverse();
   if (!lines.length) return "Walk between nearby stops";
   const changeText =
     changes === 0 ? "no change" : `${changes} change${changes === 1 ? "" : "s"}`;

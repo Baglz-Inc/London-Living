@@ -16,7 +16,7 @@ export const PRESETS: Preset[] = [
   {
     id: "ally-pally",
     name: "London Bridge + Ally Pally",
-    summary: "Work at London Bridge, hockey at Alexandra Palace, and Paddington.",
+    summary: "Work at London Bridge, hockey at Alexandra Palace, Paddington, and climbing at Westway.",
     factorOrder: [
       "proximity",
       "affordability",
@@ -53,6 +53,16 @@ export const PRESETS: Preset[] = [
         weight: 1,
         maxDistanceKm: null,
         maxTravelMin: 30,
+        modes: { ...DEFAULT_MODES },
+      },
+      {
+        // Westway Climbing Centre, 1 Crowthorne Road, W10 6RP
+        name: "Climbing",
+        lat: 51.515408,
+        lon: -0.220747,
+        weight: 1,
+        maxDistanceKm: null,
+        maxTravelMin: 60,
         modes: { ...DEFAULT_MODES },
       },
     ],
