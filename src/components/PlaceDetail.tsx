@@ -632,7 +632,7 @@ export default function PlaceDetail({
           )}
           {row.station ? (
             <>
-              {strictRent ? <p className="muted">Counts are in this zone.</p> : null}
+              {strictRent ? <p className="muted">Counts are inside this station's zone.</p> : null}
               <div className="rent-switch" role="tablist" aria-label="Listing size">
                 {(
                   [
@@ -665,7 +665,7 @@ export default function PlaceDetail({
               {rentReady && rentListings.length === 0 ? (
                 <p className="muted">
                   {strictRent
-                    ? "No listings for this size in this zone."
+                    ? "No listings for this size inside this station's zone."
                     : "No listings for this size within 800 m."}
                 </p>
               ) : null}
@@ -686,7 +686,7 @@ export default function PlaceDetail({
                     <strong>{money(rentSummary.typicalTotal)}</strong>
                   </div>
                   <div>
-                    <span>{strictRent ? "Listings in this zone" : "Listings"}</span>
+                    <span>{strictRent ? "Listings inside this station's zone" : "Listings"}</span>
                     <strong>{rentSummary.count}</strong>
                   </div>
                   <div>

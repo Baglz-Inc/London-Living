@@ -177,13 +177,17 @@ def build_station_rents(
     msoa_prices: dict,
     borough_msoa_median: dict,
     within_label: str = "within 800 m",
+    radius_km: float | None = LISTING_RADIUS_KM,
 ) -> tuple[dict, int]:
-    nearby = [
-        listing
-        for listing in listings
-        if haversine_km(station["lon"], station["lat"], listing["lon"], listing["lat"])
-        <= LISTING_RADIUS_KM
-    ]
+    if radius_km is None:
+        nearby = list(listings)
+    else:
+        nearby = [
+            listing
+            for listing in listings
+            if haversine_km(station["lon"], station["lat"], listing["lon"], listing["lat"])
+            <= radius_km
+        ]
     by_size: dict[str, list[dict]] = defaultdict(list)
     for listing in nearby:
         by_size[listing["homeSize"]].append(listing)

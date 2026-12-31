@@ -109,9 +109,7 @@ export function listingsInRentScope(
   strict: boolean,
 ): RentListing[] {
   if (!strict) return listings;
-  return listings.filter(
-    (listing) => listing.precision !== "outcode" && listing.zoneIds.includes(stationId),
-  );
+  return listings.filter((listing) => listing.zoneIds.includes(stationId));
 }
 
 export function bedLabel(listing: RentListing): string {
@@ -198,11 +196,12 @@ export function listingsForStation(
   lon: number,
   lat: number,
   homeSize: HomeSize,
-  radiusKm: number,
+  radiusKm: number | null,
 ): RentListing[] {
   const nearby = listings.filter(
     (listing) =>
-      listing.homeSize === homeSize && haversineKm(lon, lat, listing.lon, listing.lat) <= radiusKm,
+      listing.homeSize === homeSize &&
+      (radiusKm == null || haversineKm(lon, lat, listing.lon, listing.lat) <= radiusKm),
   );
   if (nearby.length < 8) return nearby;
   const values = nearby.map((listing) => listing.rentAdjusted);
@@ -223,7 +222,7 @@ export function listingsForStationView(
   lon: number,
   lat: number,
   view: RentViewSize,
-  radiusKm: number,
+  radiusKm: number | null,
 ): RentListing[] {
   if (view !== "all") return listingsForStation(listings, lon, lat, view, radiusKm);
   return SIZE_ORDER.flatMap((size) => listingsForStation(listings, lon, lat, size, radiusKm));
@@ -233,7 +232,7 @@ export function listingCountsForStation(
   listings: RentListing[],
   lon: number,
   lat: number,
-  radiusKm: number,
+  radiusKm: number | null,
 ): Record<RentViewSize, number> {
   const counts = {
     room: 0,

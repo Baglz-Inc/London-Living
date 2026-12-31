@@ -137,6 +137,36 @@ function setSource(map: MapLibreMap, id: string, data: GeoJSON.GeoJSON) {
   source?.setData(data);
 }
 
+function geometryBounds(
+  geometry: ZoneCollection["features"][number]["geometry"],
+): [[number, number], [number, number]] | null {
+  const points: Array<[number, number]> = [];
+  const walk = (value: unknown) => {
+    if (!Array.isArray(value) || !value.length) return;
+    if (typeof value[0] === "number" && typeof value[1] === "number") {
+      points.push([value[0], value[1]]);
+      return;
+    }
+    for (const item of value) walk(item);
+  };
+  walk(geometry.coordinates);
+  if (!points.length) return null;
+  let west = points[0][0];
+  let south = points[0][1];
+  let east = points[0][0];
+  let north = points[0][1];
+  for (const [lon, lat] of points) {
+    west = Math.min(west, lon);
+    south = Math.min(south, lat);
+    east = Math.max(east, lon);
+    north = Math.max(north, lat);
+  }
+  return [
+    [west, south],
+    [east, north],
+  ];
+}
+
 function setVisible(map: MapLibreMap, id: string, visible: boolean) {
   if (!map.getLayer(id)) return;
   map.setLayoutProperty(id, "visibility", visible ? "visible" : "none");
@@ -1186,6 +1216,18 @@ export default function MapView({
     const center: [number, number] = row.station
       ? [row.station.lon, row.station.lat]
       : row.area.centroid;
+    if (strictRent && overlayFitKey.startsWith("rent") && row.station) {
+      const feature = zones.features.find((item) => String(item.properties.id) === row.station?.id);
+      const bounds = feature ? geometryBounds(feature.geometry) : null;
+      if (bounds) {
+        map.fitBounds(bounds, {
+          padding: { top: 72, bottom: 48, left: 36, right: 36 },
+          duration: 600,
+          maxZoom: 14.4,
+        });
+        return;
+      }
+    }
     const radiusKm = overlayFitKey.startsWith("rent") ? 0.9 : 1.3;
     const latPad = radiusKm / 111.32;
     const lonPad = radiusKm / (111.32 * Math.cos((center[1] * Math.PI) / 180));
@@ -1196,7 +1238,7 @@ export default function MapView({
       ],
       { padding: { top: 72, bottom: 48, left: 36, right: 36 }, duration: 600, maxZoom: 14.4 },
     );
-  }, [overlayFitKey, ready, selectedId]);
+  }, [overlayFitKey, ready, selectedId, strictRent, zones]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1437,7 +1479,7 @@ export default function MapView({
             <span>A dashed pill marks a postcode location. A dashed area mark is a district centroid.</span>
             <span>
               {strictRent
-                ? "Strict rent keeps listings in this zone and within 800 m."
+                ? "Strict rent keeps listings inside this station's zone."
                 : "The dashed ring is the listing search radius."}
             </span>
           </div>

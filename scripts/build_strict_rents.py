@@ -61,8 +61,6 @@ def main() -> None:
 
     by_zone: dict[str, list[dict]] = {station["id"]: [] for station in bundle["stations"]}
     for listing in listings:
-        if listing["precision"] == "outcode":
-            continue
         for zone_id in listing["zoneIds"]:
             if zone_id in by_zone:
                 by_zone[zone_id].append(listing)
@@ -78,7 +76,8 @@ def main() -> None:
             borough_rents,
             prices,
             msoa_median,
-            within_label="in this zone and within 800 m",
+            within_label="inside this station's zone",
+            radius_km=None,
         )
         station["rentStrict"] = rents
         station["listingsStrict"] = nearby
@@ -102,11 +101,9 @@ def main() -> None:
             }
 
     bundle["strictRent"] = {
-        "radiusKm": 0.8,
         "rule": (
-            "Strict rent uses a listing only when it lies inside the station zone "
-            "and within 800 m. District-only listings stay out, because the real "
-            "location is unknown. The trim, blend, and ONS fallback stay the same."
+            "Strict rent uses a listing when its stored coordinate lies inside "
+            "this station's zone. The trim, blend, and ONS fallback stay the same."
         ),
         "beds": BEDS,
         "sizes": SIZES,

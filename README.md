@@ -37,7 +37,7 @@ npm run preview
 - The map zooms to the results when you apply a preset, move a pin, or change a travel or budget limit.
 - The map always draws the borough lines. An old address that turned the borough lines off does not hide them.
 - You can show or hide the station dots.
-- The Strict rent switch is off at first. The address stores the switch. When the switch is on, a station uses a listing only when the listing lies inside the station zone and within 800 m. A listing known only to a postcode district stays out, because the real location is unknown. If two stations share one zone, both stations may use that zone. Strict rent can only remove listings. It changes the blended rent, the listing trim, the confidence, the rent cap, the scores, the ranking, the map pills, the bedroom counts, the summary, and the table. When the switch is off, rent stays as before.
+- The Strict rent switch is off at first. The address stores the switch. When the switch is on, a station uses a listing when the stored listing coordinate lies inside this station's zone. The 800 m radius does not apply in this mode. A district-only listing uses the same stored coordinate as in normal mode. If two stations share one zone, both stations may use that zone. The only difference from normal mode is which listings the station selects. The trim, the blend, the ONS fallback, the confidence, the rent cap, and the scores then use that listing set. When the switch is off, rent stays as before.
 - The map uses a light grey basemap and MapLibre GL JS. The Topology tab uses a dark grey basemap. The map does not need a map API key.
 - The legend shows a red to amber to green score scale, the excluded colour, and the pin colour.
 - You can add pins for the places you travel to.
@@ -159,17 +159,17 @@ The listing bedroom count sets the home size. A share or room listing with rent 
 
 Station rent uses public listing files and official baselines.
 
-1. The build collects listings within 800 m of the station for the selected bedroom count. Strict rent also keeps only listings inside the station zone, and it drops district-only listings.
+1. The build collects listings within 800 m of the station for the selected bedroom count. When Strict rent is on, the build collects listings inside this station's zone instead.
 2. The build moves older asking rents to November 2026 with the ONS London private rent price.
 3. The build removes outlier rents.
 4. The build blends the listing median toward the district baseline. The listing weight is `n / (n + 18)`, where `n` is the listing count. A small sample stays close to the baseline.
-5. If no listing lies within 800 m, the app uses the ONS postcode-district median, then the MSOA-scaled estimate, then the borough median.
+5. If the station has no listing in the current search area, the app uses the ONS postcode-district median, then the MSOA-scaled estimate, then the borough median.
 
-The Rent & data tab for a station has a size switch: Room, 1, 2, 3, 4+, and All. The switch starts at the household size. It resets when you open another station. The switch changes only the listings on this tab and on the map. It does not change the household, the ranking, or the address. When Strict rent is on, the counts say that they are in this zone.
+The Rent & data tab for a station has a size switch: Room, 1, 2, 3, 4+, and All. The switch starts at the household size. It resets when you open another station. The switch changes only the listings on this tab and on the map. It does not change the household, the ranking, or the address. When Strict rent is on, the counts say that they are inside this station's zone.
 
 The tab shows a summary for the selected size: typical rent per bed, the range, the typical total, the listing count, and the confidence. A table lists each listing. You can sort the table by beds, rent per bed, total, date, source, or distance. A studio shows as Studio. A room shows as Room.
 
-When you open Rent & data for a station, the map plots the same listings that the table uses. The app loads `public/data/london/rent-listings.json` only when you open that tab. Each exact listing is a price pill in rent per bed, with the bedroom label. Green is cheaper. Red is dearer. In All, the colour uses rent per bed across every size. The per-bed figure uses the same divisor as the rent model. Listings at the same point form one pill with a count and a price range. A listing known only to a postcode district uses one dashed area mark. The dashed ring is the 800 m search radius. Strict rent hides the dashed ring. These marks hide when you leave the tab.
+When you open Rent & data for a station, the map plots the same listings that the table uses. The app loads `public/data/london/rent-listings.json` only when you open that tab. Each exact listing is a price pill in rent per bed, with the bedroom label. Green is cheaper. Red is dearer. In All, the colour uses rent per bed across every size. The per-bed figure uses the same divisor as the rent model. Listings at the same point form one pill with a count and a price range. A listing known only to a postcode district uses one dashed area mark. The dashed ring is the 800 m search radius. Strict rent hides the dashed ring and frames the station zone. These marks hide when you leave the tab.
 
 A click on a pill opens a card. The card shows rent per bed, the bedroom label, the total at November 2026 prices, the asking price, the listing month, and the source name with a link. The card names the location only when the location is not exact. A cluster card and a district card list each home. The card stays above the pills. A hover on a table row marks the pill. A click on a pill moves the table to that listing.
 

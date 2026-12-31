@@ -412,7 +412,7 @@ export default function App() {
       listingsInRentScope(rentListings, selected.station.id, Boolean(state?.strictRent)),
       selected.station.lon,
       selected.station.lat,
-      rentRadiusKm,
+      state?.strictRent ? null : rentRadiusKm,
     );
   }, [rentListings, rentRadiusKm, selected, state?.strictRent]);
 
@@ -423,7 +423,7 @@ export default function App() {
       selected.station.lon,
       selected.station.lat,
       rentView,
-      rentRadiusKm,
+      state?.strictRent ? null : rentRadiusKm,
     );
   }, [rentListings, rentOverlay, rentRadiusKm, rentView, selected, state?.strictRent]);
 
@@ -1231,7 +1231,7 @@ export default function App() {
             )}
             <label
               className="toggle"
-              title="Use only listings inside this station zone and within 800 m. District-only listings stay out."
+              title="Use only listings inside this station's zone."
             >
               <input
                 type="checkbox"
