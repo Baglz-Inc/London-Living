@@ -126,15 +126,15 @@ The details open in the right sidebar when you click a zone, a station, a boroug
 - Groceries lists stores within 1.2 km. The grocery index still uses stores within 800 m.
 - Score shows the overall score, the rank, and one comparison row for each factor.
 - Culture shows listed buildings and conservation areas for the selected place.
-- Rent & data shows the household rent, the listing evidence, and the other place data.
+- Rent shows the household rent, the listing evidence, and the other place data. The tab label is Rent. The tab keeps the same content as before.
 
 A borough panel also lists the best stations in that borough.
 
-The Score tab keeps the overall score and the rank at the top. One pill switch chooses the population: All London or Shortlist. Shortlist is the current candidates. Each factor row shows a rank badge. Rank 1 is the best value for that factor in the chosen population. The row also shows the factor weight and the points that the factor adds to the total. Each factor uses real units. The strip does not invert the raw values. A low rent sits on the left. A low crime rate sits on the left. A faint mark shows every place in the population. A stronger mark shows this place. A label marks the better end.
+The Score tab keeps the overall score and the rank at the top. One pill switch chooses the population: All London or Shortlist. Shortlist is the current candidates. Each factor row shows a rank badge. Rank 1 is the best value for that factor in the chosen population. The row also shows the factor weight and the points that the factor adds to the total. Each factor uses real units. The chart keeps the raw values in their natural order. A low rent sits on the left. A low crime rate sits on the left. Each chart draws a smoothed density curve of the chosen population. A vertical line and a dot mark this place. The chart labels that value. A labelled tick marks a limit or the London median when that mark applies. A short label marks the better end.
 
-- Rent £/bed shows the price on a pound strip. The cheap end is on the left. A labelled tick marks the London median.
-- Commute shows one minutes strip for each place. A tick marks the place time limit. A time over the limit uses a warning colour.
-- Character & scenery shows three strips: weighted listed buildings per square kilometre, conservation area percent, and scenic rating.
+- Rent £/bed shows the price on a density chart. The cheap end is on the left. A labelled tick marks the London median.
+- Commute shows a large minutes value and a status chip. The chip says Within limit or Over limit. A second pill switch chooses Compound or Individual. Compound is the default. Compound uses the weighted average minutes of the places that are on. The weights are the place weights. One density chart shows that weighted average across the population. Small chips under the chart list each place and its minutes. A chip is green when the place is within its limit. A chip is amber when the place is over its limit. Individual shows one dropdown. The dropdown chooses one place. The chart shows that place only. The chart marks the place time limit. The row also shows the travel mode. The app keeps the Compound or Individual choice, and the chosen place, for the session.
+- Character & scenery shows three density charts: weighted listed buildings per square kilometre, conservation area percent, and scenic rating.
 - Safety shows offences per 1,000. A low rate is better.
 - Zone 1 access shows average minutes to Zone 1, where a low time is better, and the count of Zone 1 stations within 30 minutes, out of 71.
 - Groceries shows a checklist: big store, discounter, late-opening, and the number of distinct chains. The first three items show the walk minutes to the nearest store. The Groceries score stays the same as before.
@@ -149,10 +149,12 @@ The Culture tab uses Historic England listed-building points and Greater London 
 - A station uses the listed buildings whose points lie inside the station zone.
 - A borough uses the listed buildings whose points lie inside the borough boundary.
 - Walk distance is the straight-line distance times 1.25. A station walk starts at the station. A borough walk starts at the borough centroid.
-- The map shows the listed buildings only while the Culture tab is open. Grade I markers are largest. Grade II* markers are medium. Grade II markers are smallest. The three grades use different colours. Dense groups form clusters. A click on a cluster zooms in.
-- A click on a building marker opens a popup. The popup shows the name, the grade, the list entry number, and a link to the Historic England list entry page.
-- The map draws the conservation areas that overlap the zone or the borough as a translucent fill. A hover or a click shows the conservation area name. The map also draws the zone outline or the borough outline.
-- The Culture tab shows count bars for Grade I, Grade II*, and Grade II. It shows a conservation share bar and a scenic score bar against the London scenic range. A table lists the buildings. You can sort the table by name, grade, or walk distance.
+- The map shows the listed buildings only while the Culture tab is open. Grade I markers are largest. Grade II* markers are medium. Grade II markers are smallest. The three grades use the same warm colours as the grade chips. Dense groups form clusters. A click on a cluster zooms in.
+- A click on a building marker opens a popup and selects that building in the table. The popup shows the name, the grade, the list entry number, and a link to the Historic England list entry page. The table highlights the row and scrolls it into view. The map highlights the marker.
+- A click on a table row selects the building, highlights the marker, moves the map to that building, and opens the popup.
+- The map draws the conservation areas that overlap the zone or the borough as a soft translucent fill. A hover or a click shows the conservation area name. The map also draws the zone outline or the borough outline.
+- The Culture tab shows grade chips and count bars for Grade I, Grade II*, and Grade II. It shows a conservation share bar and a scenic score bar against the London scenic range. A table lists the buildings. Each row shows a small building-type icon, a grade chip, and the walk distance. You can sort the table by name, grade, or walk distance. The table header stays visible while the table scrolls.
+- The place tabs stay on one row. The rent tab label is Rent.
 
 ## Grocery index
 
@@ -186,14 +188,14 @@ Station rent and borough rent use public listing files only.
 1. The build collects listings within 800 m of the station for the selected bedroom count. When Strict rent is on, the build collects listings inside this station's zone instead. A borough uses listings whose stored coordinate lies inside the borough.
 2. The build moves older asking rents to November 2026 with the ONS London private rent price.
 3. The build removes outlier rents.
-4. The rent figure is the median of the remaining listings. The Rent & data tab shows that same figure.
+4. The rent figure is the median of the remaining listings. The Rent tab shows that same figure.
 5. A place needs at least 4 listings of the chosen size. Below that, the place stays excluded.
 
-The Rent & data tab for a station has a size switch: Room, 1, 2, 3, 4+, and All. The switch starts at the household size. It resets when you open another station. The switch changes only the listings on this tab and on the map. It does not change the household, the ranking, or the address. When Strict rent is on, the counts say that they are inside this station's zone.
+The Rent tab for a station has a size switch: Room, 1, 2, 3, 4+, and All. The switch starts at the household size. It resets when you open another station. The switch changes only the listings on this tab and on the map. It does not change the household, the ranking, or the address. When Strict rent is on, the counts say that they are inside this station's zone.
 
 The tab shows a summary for the selected size: typical rent per bed, the range, the typical total, the listing count, and the confidence. A table lists each listing. You can sort the table by beds, rent per bed, total, date, source, or distance. A studio shows as Studio. A room shows as Room.
 
-When you open Rent & data for a station, the map plots the same listings that the table uses. The app loads `public/data/london/rent-listings.json` only when you open that tab. Each exact listing is a price pill in rent per bed, with the bedroom label. Green is cheaper. Red is dearer. In All, the colour uses rent per bed across every size. The per-bed figure uses the same divisor as the rent model. Listings at the same point form one pill with a count and a price range. A listing known only to a postcode district uses one dashed area mark. The dashed ring is the 800 m search radius. Strict rent hides the dashed ring and frames the station zone. These marks hide when you leave the tab.
+When you open Rent for a station, the map plots the same listings that the table uses. The table header stays visible while the table scrolls. The app loads `public/data/london/rent-listings.json` only when you open that tab. Each exact listing is a price pill in rent per bed, with the bedroom label. Green is cheaper. Red is dearer. In All, the colour uses rent per bed across every size. The per-bed figure uses the same divisor as the rent model. Listings at the same point form one pill with a count and a price range. A listing known only to a postcode district uses one dashed area mark. The dashed ring is the 800 m search radius. Strict rent hides the dashed ring and frames the station zone. These marks hide when you leave the tab.
 
 A click on a pill opens a card. The card shows rent per bed, the bedroom label, the total at November 2026 prices, the asking price, the listing month, and the source name with a link. The card names the location only when the location is not exact. A cluster card and a district card list each home. The card stays above the pills. A hover on a table row marks the pill. A click on a pill moves the table to that listing.
 
@@ -281,4 +283,4 @@ The London files follow a city schema:
 
 ## Licence notes
 
-ONS, GLA, TfL, Home Office, Nomis, Historic England, and OS Open Greenspace files use the Open Government Licence unless a source note says otherwise. Boundary files and the conservation areas also contain Ordnance Survey data. ESA WorldCover uses the Creative Commons Attribution 4.0 licence. The scenic predictions use CC0. Postcode district outlines come from Wikipedia and use the Creative Commons Attribution-ShareAlike 3.0 licence. Each rental listing dataset keeps the licence stated on its source page. Some source pages state no licence. Geolytix Retail Points uses CC0. The required attribution is: Retail Points © Geolytix copyright and database right 2026. OpenStreetMap data uses the Open Database Licence. Map tiles come from Esri World Light Gray Canvas and Esri World Dark Gray Canvas. The map renderer is MapLibre GL JS.
+ONS, GLA, TfL, Home Office, Nomis, Historic England, and OS Open Greenspace files use the Open Government Licence unless a source note says otherwise. Boundary files and the conservation areas also contain Ordnance Survey data. ESA WorldCover uses the Creative Commons Attribution 4.0 licence. The scenic predictions use CC0. Postcode district outlines come from Wikipedia and use the Creative Commons Attribution-ShareAlike 3.0 licence. Each rental listing dataset keeps the licence stated on its source page. Some source pages state no licence. Geolytix Retail Points uses CC0. The required attribution is: Retail Points © Geolytix copyright and database right 2026. OpenStreetMap data uses the Open Database Licence. Map tiles come from Esri World Light Gray Canvas and Esri World Dark Gray Canvas. Those tile sets stop at zoom 16. Past that zoom, the map enlarges the zoom 16 tiles. The map renderer is MapLibre GL JS.

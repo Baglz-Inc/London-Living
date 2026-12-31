@@ -30,9 +30,10 @@ import {
   type RentViewSize,
 } from "../scoring/rentListings";
 import type { AreaScore } from "../scoring/score";
-import ScorePanel from "./ScorePanel";
+import ScorePanel, { type CommuteScoreMode } from "./ScorePanel";
 import { type StreetRoute } from "../scoring/streetRoute";
 import {
+  buildingKind,
   gradeRank,
   readableBuildingName,
   walkDistanceLabel,
@@ -98,9 +99,14 @@ export default function PlaceDetail({
   selectedCultureId,
   hoverCultureId,
   onSelectCulture,
+  onFocusCulture,
   onHoverCulture,
   scenicMin,
   scenicMax,
+  commuteScoreMode,
+  commuteScorePoiId,
+  onCommuteScoreMode,
+  onCommuteScorePoiId,
   compareIds,
   tab,
   selectedStoreId,
@@ -148,9 +154,14 @@ export default function PlaceDetail({
   selectedCultureId: number | null;
   hoverCultureId: number | null;
   onSelectCulture: (entry: number | null) => void;
+  onFocusCulture: (entry: number) => void;
   onHoverCulture: (entry: number | null) => void;
   scenicMin: number;
   scenicMax: number;
+  commuteScoreMode: CommuteScoreMode;
+  commuteScorePoiId: string | null;
+  onCommuteScoreMode: (mode: CommuteScoreMode) => void;
+  onCommuteScorePoiId: (id: string) => void;
   compareIds: string[];
   tab: DetailTab;
   selectedStoreId: string | null;
@@ -312,7 +323,7 @@ export default function PlaceDetail({
             ["groceries", "Groceries"],
             ["score", "Score"],
             ["culture", "Culture"],
-            ["rent", "Rent & data"],
+            ["rent", "Rent"],
           ] as Array<[DetailTab, string]>
         ).map(([id, label]) => (
           <button
@@ -539,6 +550,10 @@ export default function PlaceDetail({
           openCount={openCount}
           pois={pois}
           weights={weights}
+          commuteMode={commuteScoreMode}
+          commutePoiId={commuteScorePoiId}
+          onCommuteMode={onCommuteScoreMode}
+          onCommutePoiId={onCommuteScorePoiId}
         />
       )}
 
@@ -552,13 +567,14 @@ export default function PlaceDetail({
           scenicMin={scenicMin}
           scenicMax={scenicMax}
           onSelect={onSelectCulture}
+          onFocus={onFocusCulture}
           onHover={onHoverCulture}
         />
       )}
 
       {tab === "rent" && (
         <section>
-          <h3>Rent & data</h3>
+          <h3>Rent</h3>
           {row.kind === "borough" && (
             <>
               <p className="muted">{boroughStations.length} station hubs. Best open stations:</p>
@@ -807,6 +823,12 @@ export default function PlaceDetail({
   );
 }
 
+function gradeChipClass(grade: CultureBuilding["grade"]): string {
+  if (grade === "I") return "grade-i";
+  if (grade === "II*") return "grade-iis";
+  return "grade-ii";
+}
+
 function CulturePanel({
   row,
   ready,
@@ -816,6 +838,7 @@ function CulturePanel({
   scenicMin,
   scenicMax,
   onSelect,
+  onFocus,
   onHover,
 }: {
   row: AreaScore;
@@ -826,12 +849,14 @@ function CulturePanel({
   scenicMin: number;
   scenicMax: number;
   onSelect: (entry: number | null) => void;
+  onFocus: (entry: number) => void;
   onHover: (entry: number | null) => void;
 }) {
   const [sort, setSort] = useState<{ key: CultureSortKey; dir: 1 | -1 }>({
     key: "grade",
     dir: 1,
   });
+  const rowRefs = useRef(new Map<number, HTMLTableRowElement>());
   const counts = {
     I: buildings.filter((item) => item.grade === "I").length,
     "II*": buildings.filter((item) => item.grade === "II*").length,
@@ -852,10 +877,20 @@ function CulturePanel({
     return cmp * sort.dir;
   });
 
+  useEffect(() => {
+    if (selectedId == null) return;
+    rowRefs.current.get(selectedId)?.scrollIntoView({ block: "nearest" });
+  }, [selectedId, sort]);
+
   return (
-    <section>
+    <section className="culture-panel">
       <h3>Culture</h3>
       {!ready ? <p className="muted">Loading listed buildings.</p> : null}
+      <p className="culture-stats">
+        <strong>{ready ? buildings.length : "…"}</strong> listed buildings
+        {conservation == null ? "" : ` · ${conservation.toFixed(0)}% conservation`}
+        {scenic == null ? "" : ` · scenic ${scenic.toFixed(2)}`}
+      </p>
       <div className="culture-summary">
         {(
           [
@@ -865,19 +900,28 @@ function CulturePanel({
           ] as Array<[string, number, string]>
         ).map(([grade, count, tone]) => (
           <div key={grade} className="culture-bar-row">
-            <span>Grade {grade}</span>
-            <i className={`culture-bar ${tone}`} style={{ width: `${(count / maxCount) * 100}%` }} />
+            <span className={`grade-chip ${tone}`}>
+              <i aria-hidden="true">{grade === "I" ? "★" : grade === "II*" ? "✦" : "●"}</i>
+              Grade {grade}
+            </span>
+            <i className="culture-bar-track">
+              <i className={`culture-bar ${tone}`} style={{ width: `${(count / maxCount) * 100}%` }} />
+            </i>
             <strong>{ready ? count : "…"}</strong>
           </div>
         ))}
         <div className="culture-bar-row">
-          <span>Conservation</span>
-          <i className="culture-bar conservation" style={{ width: `${conservation ?? 0}%` }} />
+          <span className="grade-chip conservation">Conservation</span>
+          <i className="culture-bar-track">
+            <i className="culture-bar conservation" style={{ width: `${conservation ?? 0}%` }} />
+          </i>
           <strong>{conservation == null ? "—" : `${conservation.toFixed(0)}%`}</strong>
         </div>
         <div className="culture-bar-row">
-          <span>Scenic</span>
-          <i className="culture-bar scenic" style={{ width: `${scenicPos}%` }} />
+          <span className="grade-chip scenic">Scenic</span>
+          <i className="culture-bar-track">
+            <i className="culture-bar scenic" style={{ width: `${scenicPos}%` }} />
+          </i>
           <strong>{scenic == null ? "—" : scenic.toFixed(2)}</strong>
         </div>
         <p className="muted culture-range">
@@ -920,16 +964,36 @@ function CulturePanel({
             <tbody>
               {sorted.map((building) => {
                 const active = building.entry === selectedId || building.entry === hoverId;
+                const kind = buildingKind(building.name);
                 return (
                   <tr
                     key={building.entry}
+                    ref={(node) => {
+                      if (node) rowRefs.current.set(building.entry, node);
+                      else rowRefs.current.delete(building.entry);
+                    }}
                     className={active ? "active" : ""}
                     onMouseEnter={() => onHover(building.entry)}
                     onMouseLeave={() => onHover(null)}
-                    onClick={() => onSelect(building.entry)}
+                    onClick={() => {
+                      onSelect(building.entry);
+                      onFocus(building.entry);
+                    }}
                   >
-                    <td>{readableBuildingName(building.name)}</td>
-                    <td>{building.grade}</td>
+                    <td>
+                      <span className="culture-name">
+                        <i aria-hidden="true">{kind.icon}</i>
+                        {readableBuildingName(building.name)}
+                      </span>
+                    </td>
+                    <td>
+                      <span className={`grade-chip ${gradeChipClass(building.grade)}`}>
+                        <i aria-hidden="true">
+                          {building.grade === "I" ? "★" : building.grade === "II*" ? "✦" : "●"}
+                        </i>
+                        {building.grade}
+                      </span>
+                    </td>
                     <td>{walkDistanceLabel(building.walkM)}</td>
                   </tr>
                 );

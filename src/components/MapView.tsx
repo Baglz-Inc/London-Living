@@ -61,6 +61,7 @@ interface MapViewProps {
   cultureOutline: GeoJSON.FeatureCollection | null;
   selectedCultureId: number | null;
   hoverCultureId: number | null;
+  cultureFocusNonce: number;
   overlayFitKey: string;
   selectedStoreId: string | null;
   hoverStoreId: string | null;
@@ -145,6 +146,7 @@ const BASE_STYLE = {
         "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
       ],
       tileSize: 256,
+      maxzoom: 16,
       attribution: "Esri, HERE, Garmin, © OpenStreetMap contributors",
     },
     labels: {
@@ -153,6 +155,7 @@ const BASE_STYLE = {
         "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
       ],
       tileSize: 256,
+      maxzoom: 16,
     },
     "dark-base": {
       type: "raster" as const,
@@ -160,6 +163,7 @@ const BASE_STYLE = {
         "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
       ],
       tileSize: 256,
+      maxzoom: 16,
       attribution: "Esri, HERE, Garmin, © OpenStreetMap contributors",
     },
     "dark-labels": {
@@ -168,6 +172,7 @@ const BASE_STYLE = {
         "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
       ],
       tileSize: 256,
+      maxzoom: 16,
     },
   },
   layers: [
@@ -263,6 +268,7 @@ export default function MapView({
   cultureOutline,
   selectedCultureId,
   hoverCultureId,
+  cultureFocusNonce,
   overlayFitKey,
   selectedStoreId,
   hoverStoreId,
@@ -857,8 +863,8 @@ export default function MapView({
         source: "culture-areas",
         layout: { visibility: "none" },
         paint: {
-          "fill-color": "#7c3aed",
-          "fill-opacity": 0.22,
+          "fill-color": "#fb7185",
+          "fill-opacity": 0.16,
         },
       });
       map.addLayer({
@@ -867,9 +873,9 @@ export default function MapView({
         source: "culture-areas",
         layout: { visibility: "none" },
         paint: {
-          "line-color": "#6d28d9",
-          "line-width": 1.2,
-          "line-opacity": 0.8,
+          "line-color": "#fb7185",
+          "line-width": 1.1,
+          "line-opacity": 0.55,
         },
       });
       map.addLayer({
@@ -889,7 +895,7 @@ export default function MapView({
         filter: ["has", "point_count"],
         layout: { visibility: "none" },
         paint: {
-          "circle-color": "#7f1d1d",
+          "circle-color": "#e11d48",
           "circle-radius": ["step", ["get", "point_count"], 14, 12, 18, 40, 22],
           "circle-stroke-color": "#fff7ed",
           "circle-stroke-width": 1.5,
@@ -1695,17 +1701,36 @@ export default function MapView({
     if (!cultureLegend) culturePopupRef.current?.remove();
   }, [cultureBuildings, cultureLegend]);
 
+  const cultureFocusRef = useRef({
+    selectedCultureId,
+    cultureBuildings,
+    cultureLegend,
+  });
+  cultureFocusRef.current = { selectedCultureId, cultureBuildings, cultureLegend };
+
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !ready || !cultureLegend || selectedCultureId == null) return;
-    const building = cultureBuildings.find((item) => item.entry === selectedCultureId);
+    const focus = cultureFocusRef.current;
+    if (!map || !ready || !focus.cultureLegend || !cultureFocusNonce || focus.selectedCultureId == null) {
+      return;
+    }
+    const building = focus.cultureBuildings.find((item) => item.entry === focus.selectedCultureId);
     if (!building) return;
     map.easeTo({
       center: [building.lon, building.lat],
-      zoom: Math.max(map.getZoom(), 15.4),
+      zoom: Math.max(map.getZoom(), 16),
       duration: 450,
     });
-  }, [cultureBuildings, cultureLegend, ready, selectedCultureId]);
+    if (!culturePopupRef.current) {
+      culturePopupRef.current = new Popup({ closeButton: true, maxWidth: "280px", offset: 12 });
+    }
+    culturePopupRef.current
+      .setLngLat([building.lon, building.lat])
+      .setHTML(
+        `<strong>${escapeHtml(readableBuildingName(building.name))}</strong><br/>Grade ${escapeHtml(building.grade)}<br/>List entry ${building.entry}<br/><a href="${listEntryUrl(building.entry)}" target="_blank" rel="noreferrer">Historic England list entry</a>`,
+      )
+      .addTo(map);
+  }, [cultureFocusNonce, ready]);
 
   useEffect(() => {
     const map = mapRef.current;

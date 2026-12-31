@@ -102,6 +102,9 @@ export default function App() {
   const [cultureError, setCultureError] = useState<string | null>(null);
   const [selectedCultureId, setSelectedCultureId] = useState<number | null>(null);
   const [hoverCultureId, setHoverCultureId] = useState<number | null>(null);
+  const [cultureFocusNonce, setCultureFocusNonce] = useState(0);
+  const [commuteScoreMode, setCommuteScoreMode] = useState<"compound" | "individual">("compound");
+  const [commuteScorePoiId, setCommuteScorePoiId] = useState<string | null>(null);
   const [rentListings, setRentListings] = useState<RentListing[] | null>(null);
   const [rentRadiusKm, setRentRadiusKm] = useState(0.8);
   const [rentListingError, setRentListingError] = useState<string | null>(null);
@@ -1261,6 +1264,7 @@ export default function App() {
               cultureOutline={cultureOutline}
               selectedCultureId={selectedCultureId}
               hoverCultureId={hoverCultureId}
+              cultureFocusNonce={cultureFocusNonce}
               overlayFitKey={
                 groceryOverlay
                   ? `grocery:${selected?.id ?? ""}`
@@ -1486,9 +1490,17 @@ export default function App() {
               selectedCultureId={selectedCultureId}
               hoverCultureId={hoverCultureId}
               onSelectCulture={setSelectedCultureId}
+              onFocusCulture={(entry) => {
+                setSelectedCultureId(entry);
+                setCultureFocusNonce((value) => value + 1);
+              }}
               onHoverCulture={setHoverCultureId}
               scenicMin={scenicRange.min}
               scenicMax={scenicRange.max}
+              commuteScoreMode={commuteScoreMode}
+              commuteScorePoiId={commuteScorePoiId}
+              onCommuteScoreMode={setCommuteScoreMode}
+              onCommuteScorePoiId={setCommuteScorePoiId}
               selectedStoreId={selectedStoreId}
               hoverStoreId={hoverStoreId}
               onSelectStore={setSelectedStoreId}

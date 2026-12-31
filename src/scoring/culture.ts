@@ -32,10 +32,29 @@ export interface CultureBundle {
 }
 
 export const GRADE_COLOUR: Record<ListedGrade, string> = {
-  I: "#9f1239",
-  "II*": "#c2410c",
-  II: "#a16207",
+  I: "#e11d48",
+  "II*": "#f97316",
+  II: "#d97706",
 };
+
+export function buildingKind(name: string): { icon: string; label: string } {
+  const text = name.toLowerCase();
+  if (/(church|chapel|cathedral|minster|abbey|priory)/.test(text)) {
+    return { icon: "⛪", label: "Church" };
+  }
+  if (/(school|college|university)/.test(text)) return { icon: "🏫", label: "School" };
+  if (/(pub|inn|tavern|hotel|arms)/.test(text)) return { icon: "🍺", label: "Inn" };
+  if (/(station|railway)/.test(text)) return { icon: "🚉", label: "Station" };
+  if (/(bridge|viaduct)/.test(text)) return { icon: "🌉", label: "Bridge" };
+  if (/(park|garden|square)/.test(text)) return { icon: "🌳", label: "Park" };
+  if (/(statue|sculpture|monument|memorial|cross)/.test(text)) {
+    return { icon: "🗿", label: "Monument" };
+  }
+  if (/(house|lodge|cottage|hall|palace|castle|tower)/.test(text)) {
+    return { icon: "🏠", label: "Building" };
+  }
+  return { icon: "📍", label: "Listed place" };
+}
 
 export function decodeCulturePlace(
   row: CulturePlaceIndex | undefined,
