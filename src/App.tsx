@@ -67,11 +67,36 @@ import {
   type Poi,
 } from "./state/types";
 import { DEFAULT_MODES } from "./state/types";
-import { activePois, newPoiId, poiIsOn, readState, withPoiWeights, writeState } from "./state/urlState";
+import {
+  activePois,
+  newPoiId,
+  poiIsOn,
+  readState,
+  starterState,
+  withPoiWeights,
+  writeState,
+} from "./state/urlState";
 
 function money(value: number | null | undefined): string {
   if (value == null) return "Not published";
   return `£${Math.round(value).toLocaleString("en-GB")}`;
+}
+
+function placeLocationLabel(
+  poi: Poi,
+  stations: Array<{ name: string; lat: number; lon: number }>,
+): string {
+  let bestName = "";
+  let bestKm = Infinity;
+  for (const station of stations) {
+    const km = haversineKm(poi.lon, poi.lat, station.lon, station.lat);
+    if (km < bestKm) {
+      bestKm = km;
+      bestName = station.name;
+    }
+  }
+  if (bestName && bestKm <= 0.08) return bestName;
+  return `${poi.lat.toFixed(5)}, ${poi.lon.toFixed(5)}`;
 }
 
 function rentRangeLabel(row: AreaScore): string {
@@ -1134,7 +1159,12 @@ export default function App() {
         presetId: preset.id,
         view: "stations",
         constraintMode: "minutes",
+        sortMode: "score",
+        dimension: "2d",
+        showStationDots: true,
+        strictRent: false,
         selectedId: null,
+        compareIds: [],
       };
     });
   };
@@ -1203,6 +1233,17 @@ export default function App() {
           </div>
         </div>
         <div className="top-actions">
+          <button
+            className="ghost"
+            type="button"
+            onClick={() => {
+              if (!city || !stationsBundle) return;
+              setState(starterState(city, stationsBundle.stations));
+              setSidebarTab("candidates");
+            }}
+          >
+            Reset
+          </button>
           <button
             className="ghost"
             type="button"
@@ -1702,6 +1743,7 @@ export default function App() {
                     </button>
                   </div>
                 </div>
+                <p className="place-location">{placeLocationLabel(poi, stationsBundle.stations)}</p>
                 <p className="weight-note">
                   {poiIsOn(poi)
                     ? `${rocPercent(

@@ -42,7 +42,7 @@ npm run preview
 - The legend shows a red to amber to green score scale, the excluded colour, and the pin colour.
 - You can add pins for the places you travel to.
 - Each pin has a maximum travel time in minutes, and three mode buttons: public transport, walking, and cycling.
-- Each place is a card on the Places tab. A 2 px border wraps the whole card, including the check strip. The border uses the accent colour when the place is on and a muted grey when the place is off. The strip sits flush inside the border. A solid circular badge shows the priority number. A full-height strip on the right of the card turns the place on or off. The strip shows a check when the place is on. The card contents stay dimmed when the place is off. The card keeps the commute-score percent. Compact arrow buttons move the place. A small cross button removes the place. The Candidates tab has a compact row of place chips that do the same switch. An off place stays in the list and keeps its settings. The map shows its pin faint.
+- Each place is a card on the Places tab. The card shows the nearest station name when the pin is within 80 m of a station. Otherwise the card shows the pin coordinates. A 2 px border wraps the whole card, including the check strip. The border uses the accent colour when the place is on and a muted grey when the place is off. The strip sits flush inside the border. A solid circular badge shows the priority number. A full-height strip on the right of the card turns the place on or off. The strip shows a check when the place is on. The card contents stay dimmed when the place is off. The card keeps the commute-score percent. Compact arrow buttons move the place. A small cross button removes the place. The Candidates tab has a compact row of place chips that do the same switch. An off place stays in the list and keeps its settings. The map shows its pin faint.
 - An off place does not affect limits, scoring, Pareto, routes, candidate rows, the Topology flow map, or the key hubs. The app recomputes the place weights over the places that are on. The URL stores the switch. An old URL turns every place on. A preset turns every place on. If every place is off, the score uses the other factors and the app shows a short note.
 - The app keeps the transit search for each place. A switch does not recompute a search unless the place position or modes change.
 - Drag the pins, or use the arrow buttons, to set place priority. The first place that is on has the highest weight.
@@ -56,18 +56,21 @@ npm run preview
 - A numeric limit stays as a draft while you type. Enter applies the draft. The field also applies the draft when it loses focus. A blur does not apply the draft when the value is the same as the last applied value. Esc restores the last applied value. An empty field clears the limit.
 - A change to a rent cap or a grocery walk limit does not rerun the transit search.
 - You can sort the list by score or by rent per bed.
-- A fresh load with no address settings uses **Liam's setup**.
+- A fresh load with no address settings uses one place. The place name is Work. The place sits at King's Cross St Pancras. The app uses the station coordinates from the station data. The time limit is 20 minutes. Transit, walk, and cycle are on. The place weight is 100%.
+- A fresh load uses the 3-bed shared household and a maximum rent of £1,200 per bed.
+- A fresh load uses this factor order: Rent £/bed, Commute, Character & scenery, Safety, Zone 1 access, Groceries, Green cover. No factor is off.
+- Reset returns the app to this fresh-load default.
 - The preset **Liam's setup** sets these pins, in this priority order:
-  - Work at London Bridge, maximum 30 minutes, all three modes on.
-  - Hockey at Alexandra Palace, maximum 60 minutes, public transport and walking on, cycling off.
-  - Paddington, maximum 30 minutes, all three modes on.
-  - Climbing at Westway Climbing Centre, 1 Crowthorne Road, W10 6RP, latitude 51.515408, longitude -0.220747, maximum 60 minutes, all three modes on. The Climbing pin keeps these coordinates. The app does not snap it to a station.
-- Liam's setup uses this factor order: Rent £/bed, Commute, Character & scenery, Safety, Zone 1 access, Groceries, Green cover. No factor is off. The rank-order centroid weights are 37, 22.8, 15.6, 10.9, 7.3, 4.4, and 2.
-- Liam's setup uses the 3-bed shared household and a maximum rent of £1,500 per bed. The grocery walk limits stay empty.
+  - Work, latitude 51.50505, longitude -0.08622, maximum 30 minutes, all three modes on.
+  - Hockey, latitude 51.59792, longitude -0.12023, maximum 60 minutes, public transport and walking on, cycling off.
+  - Climbing, latitude 51.51541, longitude -0.22075, maximum 60 minutes, all three modes on.
+  - Biking - (paddington), latitude 51.51647, longitude -0.17649, maximum 30 minutes, all three modes on.
+- Liam's setup uses this factor order: Rent £/bed, Commute, Character & scenery, Zone 1 access, Green cover, Safety, Groceries. No factor is off.
+- Liam's setup uses the 3-bed shared household and a maximum rent of £1,500 per bed. The grocery walk limits stay empty. The view is Stations. The limit mode is minutes. The sort is score. The map is 2D.
 - The Rent tab uses short labels: Home size, Max per bed, Big supermarket, and Open late. An info mark shows the longer rule.
-- A click on Liam's setup sets the same values as a fresh load.
+- A click on Liam's setup loads that preset. The fresh-load default stays the Work place at King's Cross St Pancras.
 - A shared address can override the default values. The app ignores an old `rent` address setting.
-- The address stores a state version. An old address that still uses the previous default factor order loads the new default order. An old address with a custom factor order keeps that custom order.
+- The address stores a state version. An old address that still uses the previous default factor order loads the current default order. An old address with a custom factor order keeps that custom order.
 - A preset sets its rent caps and grocery limits, or clears them when the preset leaves them empty.
 - The address bar stores the current settings.
 

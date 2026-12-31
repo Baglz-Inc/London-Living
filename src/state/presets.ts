@@ -21,15 +21,15 @@ export const PRESETS: Preset[] = [
   {
     id: "ally-pally",
     name: "Liam's setup",
-    summary: "Work, hockey, climbing, and Paddington, with rent per bed first.",
+    summary: "Work, hockey, climbing, and biking to Paddington, with rent per bed first.",
     factorOrder: [
       "affordability",
       "proximity",
       "wellbeing",
-      "safety",
       "transit",
-      "grocery",
       "green",
+      "safety",
+      "grocery",
     ],
     factorOff: [],
     flatSize: "threeBed",
@@ -40,8 +40,8 @@ export const PRESETS: Preset[] = [
     pois: [
       {
         name: "Work",
-        lat: 51.505721,
-        lon: -0.088873,
+        lat: 51.50505,
+        lon: -0.08622,
         weight: 1,
         maxDistanceKm: null,
         maxTravelMin: 30,
@@ -49,8 +49,8 @@ export const PRESETS: Preset[] = [
       },
       {
         name: "Hockey",
-        lat: 51.597924,
-        lon: -0.120235,
+        lat: 51.59792,
+        lon: -0.12023,
         weight: 1,
         maxDistanceKm: null,
         maxTravelMin: 60,
@@ -58,17 +58,17 @@ export const PRESETS: Preset[] = [
       },
       {
         name: "Climbing",
-        lat: 51.515408,
-        lon: -0.220747,
+        lat: 51.51541,
+        lon: -0.22075,
         weight: 1,
         maxDistanceKm: null,
         maxTravelMin: 60,
         modes: { ...DEFAULT_MODES },
       },
       {
-        name: "Paddington",
-        lat: 51.516581,
-        lon: -0.175689,
+        name: "Biking - (paddington)",
+        lat: 51.51647,
+        lon: -0.17649,
         weight: 1,
         maxDistanceKm: null,
         maxTravelMin: 30,
@@ -128,32 +128,17 @@ export const PRESETS: Preset[] = [
   },
 ];
 
-export const DEFAULT_PRESET_ID = "ally-pally";
-
 export function resolvePresetPois(
   preset: Preset,
-  stations: Array<Pick<StationRecord, "name" | "lat" | "lon">> = [],
+  _stations: Array<Pick<StationRecord, "name" | "lat" | "lon">> = [],
 ): Poi[] {
   if (!preset.pois) return [];
-  const stationByName = (name: string) => stations.find((station) => station.name === name);
   const weights = rocWeights(preset.pois.length);
-  return preset.pois.map((poi, index) => {
-    const station =
-      poi.name === "Work"
-        ? stationByName("London Bridge")
-        : poi.name === "Hockey"
-          ? stationByName("Alexandra Palace")
-          : poi.name === "Paddington"
-            ? stationByName("Paddington")
-            : undefined;
-    return {
-      ...poi,
-      id: `${preset.id}-${index}`,
-      lat: station?.lat ?? poi.lat,
-      lon: station?.lon ?? poi.lon,
-      weight: weights[index] ?? 0,
-      modes: { ...poi.modes },
-      enabled: true,
-    };
-  });
+  return preset.pois.map((poi, index) => ({
+    ...poi,
+    id: `${preset.id}-${index}`,
+    weight: weights[index] ?? 0,
+    modes: { ...poi.modes },
+    enabled: true,
+  }));
 }

@@ -76,7 +76,7 @@ export const PREVIOUS_DEFAULT_FACTOR_ORDER: FactorId[] = [
   "wellbeing",
 ];
 
-export const STATE_VERSION = "17";
+export const STATE_VERSION = "19";
 
 export const FACTOR_LABELS: Record<FactorId, string> = {
   proximity: "Commute",

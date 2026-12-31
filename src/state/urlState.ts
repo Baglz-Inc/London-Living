@@ -1,5 +1,4 @@
 import type { CityBundle, FactorId, StationRecord } from "../city/schema";
-import { DEFAULT_PRESET_ID, PRESETS, resolvePresetPois } from "./presets";
 import type { AppState, Poi, PoiModes } from "./types";
 import { DEFAULT_MODES, FACTOR_ORDER, PREVIOUS_DEFAULT_FACTOR_ORDER, STATE_VERSION } from "./types";
 import { rocWeights } from "../scoring/priority";
@@ -27,29 +26,45 @@ function normaliseOrder(raw: string[] | null, fallback: FactorId[]): FactorId[] 
   return order;
 }
 
+const KINGS_CROSS_FALLBACK = { lat: 51.53156, lon: -0.12503 };
+
 export function starterState(
   _city: CityBundle,
   stations: Array<Pick<StationRecord, "name" | "lat" | "lon">> = [],
 ): AppState {
-  const preset = PRESETS.find((item) => item.id === DEFAULT_PRESET_ID) ?? PRESETS[0];
+  const station = stations.find((item) => item.name === "King's Cross St Pancras");
+  const lat = station?.lat ?? KINGS_CROSS_FALLBACK.lat;
+  const lon = station?.lon ?? KINGS_CROSS_FALLBACK.lon;
   return {
-    flatSize: preset.flatSize ?? "threeBed",
+    flatSize: "threeBed",
     maxRent: null,
-    maxPerBed: preset.maxPerBed ?? null,
-    factorOrder: [...preset.factorOrder],
-    factorOff: [...(preset.factorOff ?? [])],
-    pois: resolvePresetPois(preset, stations),
+    maxPerBed: 1200,
+    factorOrder: [...FACTOR_ORDER],
+    factorOff: [],
+    pois: [
+      {
+        id: "default-work",
+        name: "Work",
+        lat,
+        lon,
+        weight: 1,
+        maxDistanceKm: null,
+        maxTravelMin: 20,
+        modes: { ...DEFAULT_MODES },
+        enabled: true,
+      },
+    ],
     selectedId: null,
     compareIds: [],
-    presetId: preset.id,
+    presetId: null,
     view: "stations",
     constraintMode: "minutes",
     showBoundaries: true,
     showStationDots: true,
     showGroceries: false,
     strictRent: false,
-    largeWalkMin: preset.largeWalkMin ?? null,
-    lateWalkMin: preset.lateWalkMin ?? null,
+    largeWalkMin: null,
+    lateWalkMin: null,
     sortMode: "score",
     dimension: "2d",
   };
