@@ -1,22 +1,27 @@
 export interface DistPoint {
   id: string;
   value: number;
+  name?: string;
 }
 
 export function domainOf(
   points: DistPoint[],
   extras: number[] = [],
+  nonNegative = true,
 ): { min: number; max: number } {
-  const values = [...points.map((point) => point.value), ...extras];
+  const values = [...points.map((point) => point.value), ...extras].filter((value) =>
+    Number.isFinite(value),
+  );
   if (!values.length) return { min: 0, max: 1 };
-  const min = Math.min(...values);
-  const max = Math.max(...values);
+  let min = Math.min(...values);
+  let max = Math.max(...values);
+  if (nonNegative) min = Math.max(0, min);
   if (min === max) {
     const pad = Math.abs(min) * 0.08 || 1;
-    return { min: min - pad, max: max + pad };
+    const low = nonNegative ? Math.max(0, min - pad) : min - pad;
+    return { min: low, max: max + pad };
   }
-  const pad = (max - min) * 0.06;
-  return { min: min - pad, max: max + pad };
+  return { min, max };
 }
 
 export function positionOf(value: number, min: number, max: number): number {

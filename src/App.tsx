@@ -99,6 +99,32 @@ function placeLocationLabel(
   return `${poi.lat.toFixed(5)}, ${poi.lon.toFixed(5)}`;
 }
 
+function RankModeIcon({ mode }: { mode: "transit" | "walk" | "cycle" }) {
+  if (mode === "transit") {
+    return (
+      <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
+        <rect x="6" y="3" width="12" height="14" rx="3" fill="none" stroke="currentColor" strokeWidth="1.8" />
+        <path d="M8 17.5 6.5 21M16 17.5 17.5 21M8 8h8" fill="none" stroke="currentColor" strokeWidth="1.8" />
+      </svg>
+    );
+  }
+  if (mode === "walk") {
+    return (
+      <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
+        <circle cx="13" cy="5" r="2" fill="currentColor" />
+        <path d="M10 21l2-6 2 2 2 4M8 13l3-4 3 2 3-1" fill="none" stroke="currentColor" strokeWidth="1.8" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">
+      <circle cx="6.5" cy="16.5" r="3" fill="none" stroke="currentColor" strokeWidth="1.8" />
+      <circle cx="17.5" cy="16.5" r="3" fill="none" stroke="currentColor" strokeWidth="1.8" />
+      <path d="M6.5 16.5 10 8h4l3.5 8.5M10 8l2 4h5" fill="none" stroke="currentColor" strokeWidth="1.8" />
+    </svg>
+  );
+}
+
 function rentRangeLabel(row: AreaScore): string {
   if (row.rentPerBedLow != null && row.rentPerBedHigh != null) {
     return `${money(row.rentPerBedLow)}–${money(row.rentPerBedHigh)}/bed`;
@@ -1609,9 +1635,13 @@ export default function App() {
                   className={`preset ${state.presetId === preset.id ? "active" : ""}`}
                   onClick={() => applyPreset(preset.id)}
                 >
-                  <strong>{preset.name}</strong>
-                  <br />
-                  <small>{preset.summary}</small>
+                  <span className="preset-icon" aria-hidden="true">
+                    {preset.icon}
+                  </span>
+                  <span>
+                    <strong>{preset.name}</strong>
+                    <small>{preset.summary}</small>
+                  </span>
                 </button>
               ))}
             </div>
@@ -2101,30 +2131,59 @@ export default function App() {
                     );
                   }}
                 >
-                  <span>{rank ?? "–"}</span>
-                  <span>
-                    {row.name}
-                    {row.pareto ? <span className="badge">Pareto</span> : null}
-                    <br />
-                    <small className="muted">
-                      {row.excluded && row.exclusionReasons[0]
-                        ? row.exclusionReasons[0]
-                        : rentRangeLabel(row)}
-                      {!row.excluded && row.rentConfidence ? (
-                        <span className={`badge confidence-${row.rentConfidence.toLowerCase()}`}>
-                          {row.rentConfidence}
+                  <span className="rank-index">{rank ?? "–"}</span>
+                  <span className="rank-body">
+                    <span className="rank-title">
+                      <span className="rank-name" title={row.name}>
+                        {row.name}
+                      </span>
+                      {row.pareto ? <span className="badge">Pareto</span> : null}
+                    </span>
+                    {row.excluded ? (
+                      <small className="muted">{row.exclusionReasons[0] ?? "Excluded"}</small>
+                    ) : (
+                      <>
+                        <span className="rank-rent">
+                          <strong>{rentRangeLabel(row)}</strong>
+                          {row.rentConfidence ? (
+                            <span className={`badge confidence-${row.rentConfidence.toLowerCase()}`}>
+                              {row.rentConfidence}
+                            </span>
+                          ) : null}
                         </span>
-                      ) : null}
-                      {!row.excluded
-                        ? row.poiJourneys
-                            .map((item) =>
-                              item.journey.best
-                                ? ` · ${item.name} ${item.journey.best.label}`
-                                : "",
-                            )
-                            .join("")
-                        : ""}
-                    </small>
+                        <span className="rank-places">
+                          {scoredPois.map((poi) => {
+                            const journey = row.poiJourneys.find((item) => item.poiId === poi.id);
+                            const best = journey?.journey.best ?? null;
+                            const over =
+                              best != null &&
+                              ((state.constraintMode === "minutes" &&
+                                poi.maxTravelMin != null &&
+                                best.minutes > poi.maxTravelMin) ||
+                                (state.constraintMode === "km" &&
+                                  poi.maxDistanceKm != null &&
+                                  (journey?.edgeKm ?? 0) > poi.maxDistanceKm));
+                            return (
+                              <span
+                                key={poi.id}
+                                className={`rank-place ${over ? "over" : ""}`}
+                                title={`${poi.name}: ${best ? `${Math.round(best.minutes)} min` : "no time"}`}
+                              >
+                                <span className="rank-place-name">{poi.name}</span>
+                                <strong>{best ? `${Math.round(best.minutes)} min` : "—"}</strong>
+                                {best ? (
+                                  <span className="rank-mode" title={best.mode}>
+                                    <RankModeIcon mode={best.mode} />
+                                  </span>
+                                ) : (
+                                  <span className="rank-mode" />
+                                )}
+                              </span>
+                            );
+                          })}
+                        </span>
+                      </>
+                    )}
                   </span>
                   <span className="score-pill">{row.excluded ? "Out" : row.score.toFixed(1)}</span>
                 </button>

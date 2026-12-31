@@ -6,6 +6,7 @@ import { DEFAULT_MODES, FACTOR_ORDER } from "./types";
 export interface Preset {
   id: string;
   name: string;
+  icon: string;
   summary: string;
   factorOrder: FactorId[];
   factorOff?: FactorId[];
@@ -14,13 +15,206 @@ export interface Preset {
   maxPerBed?: number | null;
   largeWalkMin?: number | null;
   lateWalkMin?: number | null;
-  pois?: Array<Omit<Poi, "id" | "enabled"> & { enabled?: boolean }>;
+  pois?: Array<Omit<Poi, "id" | "enabled"> & { enabled?: boolean; stationName?: string }>;
 }
 
 export const PRESETS: Preset[] = [
   {
+    id: "generic-kings-cross",
+    name: "Generic · Work @ King's Cross",
+    icon: "🚉",
+    summary: "One work trip, a 3-bed share, and a £1,200 rent cap.",
+    factorOrder: [...FACTOR_ORDER],
+    factorOff: [],
+    flatSize: "threeBed",
+    maxRent: null,
+    maxPerBed: 1200,
+    largeWalkMin: null,
+    lateWalkMin: null,
+    pois: [
+      {
+        name: "Work",
+        stationName: "King's Cross St Pancras",
+        lat: 51.53156,
+        lon: -0.12503,
+        weight: 1,
+        maxDistanceKm: null,
+        maxTravelMin: 20,
+        modes: { ...DEFAULT_MODES },
+      },
+    ],
+  },
+  {
+    id: "engineer-kings-cross",
+    name: "Software engineer @ King's Cross",
+    icon: "💻",
+    summary: "Rides to King's Cross, then climbs at the Castle after work.",
+    factorOrder: [
+      "proximity",
+      "affordability",
+      "grocery",
+      "green",
+      "wellbeing",
+      "safety",
+      "transit",
+    ],
+    factorOff: [],
+    flatSize: "threeBed",
+    maxRent: null,
+    maxPerBed: 1300,
+    largeWalkMin: null,
+    lateWalkMin: null,
+    pois: [
+      {
+        name: "Work",
+        stationName: "King's Cross St Pancras",
+        lat: 51.53156,
+        lon: -0.12503,
+        weight: 1,
+        maxDistanceKm: null,
+        maxTravelMin: 30,
+        modes: { ...DEFAULT_MODES },
+      },
+      {
+        name: "Climbing",
+        lat: 51.56531,
+        lon: -0.09256,
+        weight: 1,
+        maxDistanceKm: null,
+        maxTravelMin: 40,
+        modes: { ...DEFAULT_MODES },
+      },
+    ],
+  },
+  {
+    id: "banker-city",
+    name: "Banker @ the City",
+    icon: "🏦",
+    summary: "Works at Bank, rows from Putney, and puts commute and safety first.",
+    factorOrder: [
+      "proximity",
+      "safety",
+      "affordability",
+      "transit",
+      "grocery",
+      "wellbeing",
+      "green",
+    ],
+    factorOff: [],
+    flatSize: "twoBed",
+    maxRent: null,
+    maxPerBed: 2000,
+    largeWalkMin: null,
+    lateWalkMin: null,
+    pois: [
+      {
+        name: "Work",
+        stationName: "Bank",
+        lat: 51.51333,
+        lon: -0.0888,
+        weight: 1,
+        maxDistanceKm: null,
+        maxTravelMin: 30,
+        modes: { ...DEFAULT_MODES },
+      },
+      {
+        name: "Rowing",
+        lat: 51.46875,
+        lon: -0.21944,
+        weight: 1,
+        maxDistanceKm: null,
+        maxTravelMin: 50,
+        modes: { transit: true, walk: true, cycle: true },
+      },
+    ],
+  },
+  {
+    id: "climber-rider-kings-cross",
+    name: "Climber and rider @ King's Cross",
+    icon: "🧗",
+    summary: "Works at King's Cross, climbs at the Castle, and rides from Paddington.",
+    factorOrder: [
+      "proximity",
+      "affordability",
+      "green",
+      "grocery",
+      "wellbeing",
+      "safety",
+      "transit",
+    ],
+    factorOff: [],
+    flatSize: "threeBed",
+    maxRent: null,
+    maxPerBed: 1300,
+    largeWalkMin: null,
+    lateWalkMin: null,
+    pois: [
+      {
+        name: "Work",
+        stationName: "King's Cross St Pancras",
+        lat: 51.53156,
+        lon: -0.12503,
+        weight: 1,
+        maxDistanceKm: null,
+        maxTravelMin: 30,
+        modes: { ...DEFAULT_MODES },
+      },
+      {
+        name: "Climbing",
+        lat: 51.56531,
+        lon: -0.09256,
+        weight: 1,
+        maxDistanceKm: null,
+        maxTravelMin: 40,
+        modes: { ...DEFAULT_MODES },
+      },
+      {
+        name: "Biking",
+        lat: 51.51647,
+        lon: -0.17649,
+        weight: 1,
+        maxDistanceKm: null,
+        maxTravelMin: 30,
+        modes: { ...DEFAULT_MODES },
+      },
+    ],
+  },
+  {
+    id: "nurse-st-thomas",
+    name: "Nurse @ St Thomas'",
+    icon: "🩺",
+    summary: "Night shifts at St Thomas', with groceries and a late shop first.",
+    factorOrder: [
+      "grocery",
+      "proximity",
+      "safety",
+      "affordability",
+      "transit",
+      "wellbeing",
+      "green",
+    ],
+    factorOff: [],
+    flatSize: "twoBed",
+    maxRent: null,
+    maxPerBed: 1400,
+    largeWalkMin: null,
+    lateWalkMin: 15,
+    pois: [
+      {
+        name: "Work",
+        lat: 51.4991,
+        lon: -0.11891,
+        weight: 1,
+        maxDistanceKm: null,
+        maxTravelMin: 30,
+        modes: { ...DEFAULT_MODES },
+      },
+    ],
+  },
+  {
     id: "ally-pally",
     name: "Liam's setup",
+    icon: "📌",
     summary: "Work, hockey, climbing, and biking to Paddington, with rent per bed first.",
     factorOrder: [
       "affordability",
@@ -76,69 +270,26 @@ export const PRESETS: Preset[] = [
       },
     ],
   },
-  {
-    id: "balanced",
-    name: "Balanced",
-    summary: "Keep commute, rent, and the other factors in a steady order.",
-    factorOrder: [...FACTOR_ORDER],
-    factorOff: [],
-    maxRent: null,
-    maxPerBed: null,
-    largeWalkMin: null,
-    lateWalkMin: null,
-  },
-  {
-    id: "budget",
-    name: "Budget commuter",
-    summary: "Put rent per bed and commute first.",
-    factorOrder: [
-      "affordability",
-      "proximity",
-      "grocery",
-      "transit",
-      "safety",
-      "wellbeing",
-      "green",
-    ],
-    factorOff: [],
-    flatSize: "oneBed",
-    maxRent: null,
-    maxPerBed: null,
-    largeWalkMin: null,
-    lateWalkMin: null,
-  },
-  {
-    id: "safety",
-    name: "Safety and character",
-    summary: "Put safety and character and scenery first.",
-    factorOrder: [
-      "safety",
-      "wellbeing",
-      "green",
-      "proximity",
-      "affordability",
-      "grocery",
-      "transit",
-    ],
-    factorOff: [],
-    maxRent: null,
-    maxPerBed: null,
-    largeWalkMin: null,
-    lateWalkMin: null,
-  },
 ];
 
 export function resolvePresetPois(
   preset: Preset,
-  _stations: Array<Pick<StationRecord, "name" | "lat" | "lon">> = [],
+  stations: Array<Pick<StationRecord, "name" | "lat" | "lon">> = [],
 ): Poi[] {
   if (!preset.pois) return [];
   const weights = rocWeights(preset.pois.length);
-  return preset.pois.map((poi, index) => ({
-    ...poi,
-    id: `${preset.id}-${index}`,
-    weight: weights[index] ?? 0,
-    modes: { ...poi.modes },
-    enabled: true,
-  }));
+  return preset.pois.map((poi, index) => {
+    const station = poi.stationName
+      ? stations.find((item) => item.name === poi.stationName)
+      : undefined;
+    return {
+      ...poi,
+      id: `${preset.id}-${index}`,
+      lat: station?.lat ?? poi.lat,
+      lon: station?.lon ?? poi.lon,
+      weight: weights[index] ?? 0,
+      modes: { ...poi.modes },
+      enabled: true,
+    };
+  });
 }

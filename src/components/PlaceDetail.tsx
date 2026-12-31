@@ -550,9 +550,9 @@ export default function PlaceDetail({
           openCount={openCount}
           pois={pois}
           weights={weights}
-          commuteMode={commuteScoreMode}
+          viewMode={commuteScoreMode}
           commutePoiId={commuteScorePoiId}
-          onCommuteMode={onCommuteScoreMode}
+          onViewMode={onCommuteScoreMode}
           onCommutePoiId={onCommuteScorePoiId}
         />
       )}

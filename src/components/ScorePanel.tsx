@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import type { FactorId } from "../city/schema";
 import {
   densityAt,
@@ -20,7 +20,8 @@ import {
 } from "../state/types";
 
 export type ScorePop = "london" | "shortlist";
-export type CommuteScoreMode = "compound" | "individual";
+export type ScoreViewMode = "compound" | "individual";
+export type CommuteScoreMode = ScoreViewMode;
 
 function money(value: number): string {
   return `£${Math.round(value).toLocaleString("en-GB")}`;
@@ -78,6 +79,31 @@ function placeOver(poi: Poi, minutes: number | null): boolean {
   return poi.maxTravelMin != null && minutes != null && minutes > poi.maxTravelMin;
 }
 
+function pointsOf(
+  pool: AreaScore[],
+  read: (row: AreaScore) => number | null | undefined,
+): DistPoint[] {
+  return pool
+    .map((item) => {
+      const value = read(item);
+      return value == null || !Number.isFinite(value)
+        ? null
+        : { id: item.id, name: item.name, value };
+    })
+    .filter((item): item is { id: string; name: string; value: number } => item != null);
+}
+
+function combinedScore(raw: number | null | undefined): number | null {
+  return raw == null ? null : raw * 100;
+}
+
+function extremeNames(points: DistPoint[], value: number): string {
+  const names = points.filter((point) => point.value === value).map((point) => point.name ?? point.id);
+  if (!names.length) return "";
+  if (names.length === 1) return names[0];
+  return `${names[0]} and ${names.length - 1} more`;
+}
+
 function DistChart({
   label,
   points,
@@ -97,18 +123,23 @@ function DistChart({
   warn?: boolean;
   hideValue?: boolean;
 }) {
+  const clipId = useId().replace(/:/g, "");
   const current = points.find((point) => point.id === currentId) ?? null;
-  const extras = ticks.map((tick) => tick.value);
-  const { min, max } = domainOf(points, extras);
+  const median = medianOf(points.map((point) => point.value));
+  const medianTick =
+    median == null ? [] : [{ value: median, label: `Median ${format(median)}` }];
+  const allTicks = [...medianTick, ...ticks];
+  const extras = allTicks.map((tick) => tick.value);
+  const { min, max } = domainOf(points, extras, true);
   const samples = densitySamples(
     points.map((point) => point.value),
     min,
     max,
   );
   const width = 280;
-  const height = 86;
-  const top = 18;
-  const bottom = 58;
+  const height = 118;
+  const top = 34;
+  const bottom = 78;
   const path = densityPath(samples, width, height, top, bottom);
   const line = densityLinePath(samples, width, top, bottom);
   const hereX = current ? (positionOf(current.value, min, max) / 100) * width : null;
@@ -117,6 +148,9 @@ function DistChart({
       ? null
       : bottom - densityAt(samples, positionOf(current.value, min, max)) * (bottom - top);
   const labelSide = hereX != null && hereX > width * 0.72 ? "end" : hereX != null && hereX < width * 0.28 ? "start" : "mid";
+  const values = points.map((point) => point.value);
+  const lowName = values.length ? extremeNames(points, Math.min(...values)) : "";
+  const highName = values.length ? extremeNames(points, Math.max(...values)) : "";
 
   return (
     <div className="score-dist">
@@ -138,9 +172,16 @@ function DistChart({
             : `${label}: not published`
         }
       >
-        <path className="score-dist-fill" d={path} />
-        <path className="score-dist-line" d={line} />
-        {ticks.map((tick) => {
+        <defs>
+          <clipPath id={clipId}>
+            <rect x="0" y="0" width={width} height={height} />
+          </clipPath>
+        </defs>
+        <g clipPath={`url(#${clipId})`}>
+          <path className="score-dist-fill" d={path} />
+          <path className="score-dist-line" d={line} />
+        </g>
+        {allTicks.map((tick) => {
           const x = (positionOf(tick.value, min, max) / 100) * width;
           const side = x > width * 0.78 ? "end" : x < width * 0.22 ? "start" : "mid";
           return (
@@ -148,7 +189,7 @@ function DistChart({
               <line x1={x} x2={x} y1={top - 2} y2={bottom} />
               <text
                 x={side === "end" ? x - 3 : side === "start" ? x + 3 : x}
-                y={height - 6}
+                y={height - 8}
                 textAnchor={side === "end" ? "end" : side === "start" ? "start" : "middle"}
               >
                 {tick.label}
@@ -158,24 +199,79 @@ function DistChart({
         })}
         {current && hereX != null && hereY != null ? (
           <g className={`score-dist-here ${warn ? "warn" : ""}`}>
-            <line x1={hereX} x2={hereX} y1={8} y2={bottom} />
-            <circle cx={hereX} cy={hereY} r="4.2" />
+            <line x1={hereX} x2={hereX} y1={18} y2={bottom} />
+            <circle cx={hereX} cy={hereY} r="4.6" />
             <text
               x={labelSide === "end" ? hereX - 6 : labelSide === "start" ? hereX + 6 : hereX}
-              y={12}
+              y={14}
               textAnchor={labelSide === "end" ? "end" : labelSide === "start" ? "start" : "middle"}
             >
-              {format(current.value)}
+              {current.name ? `${current.name} · ${format(current.value)}` : format(current.value)}
             </text>
           </g>
         ) : null}
       </svg>
       <div className="score-dist-ends">
-        <span>{format(min)}</span>
+        <span className="score-dist-end" title={lowName ? `${lowName}: ${format(min)}` : format(min)}>
+          {format(min)}
+        </span>
         <span className="score-better">{highGood ? "better →" : "← better"}</span>
-        <span>{format(max)}</span>
+        <span className="score-dist-end" title={highName ? `${highName}: ${format(max)}` : format(max)}>
+          {format(max)}
+        </span>
       </div>
     </div>
+  );
+}
+
+function GroceryIcon({ kind }: { kind: "store" | "tag" | "late" | "chains" }) {
+  if (kind === "store") {
+    return (
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+        <path
+          d="M4 7h16l-1.4 9.2A2 2 0 0 1 16.6 18H7.4a2 2 0 0 1-2-1.8L4 7Z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+        />
+        <path d="M8 7V6a4 4 0 0 1 8 0v1" fill="none" stroke="currentColor" strokeWidth="1.8" />
+      </svg>
+    );
+  }
+  if (kind === "tag") {
+    return (
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+        <path
+          d="M3 12.5 12.5 3H20v7.5L10.5 20 3 12.5Z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+        />
+        <circle cx="16.2" cy="7.8" r="1.2" fill="currentColor" />
+      </svg>
+    );
+  }
+  if (kind === "late") {
+    return (
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+        <path
+          d="M15.5 4.2A7.8 7.8 0 1 0 19.8 14 6.2 6.2 0 0 1 15.5 4.2Z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+        />
+        <circle cx="17.5" cy="17.5" r="4" fill="none" stroke="currentColor" strokeWidth="1.6" />
+        <path d="M17.5 15.6v2.1l1.4.8" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+      <rect x="4" y="4" width="7" height="7" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.8" />
+      <rect x="13" y="4" width="7" height="7" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.8" />
+      <rect x="4" y="13" width="7" height="7" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.8" />
+      <rect x="13" y="13" width="7" height="7" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.8" />
+    </svg>
   );
 }
 
@@ -183,17 +279,59 @@ function GroceryCheck({
   ok,
   label,
   detail,
+  icon,
 }: {
   ok: boolean;
   label: string;
   detail: string;
+  icon: "store" | "tag" | "late" | "chains";
 }) {
   return (
     <li className={ok ? "ok" : "no"}>
-      <i aria-hidden="true">{ok ? "✓" : "✕"}</i>
+      <span className="score-grocery-icon">
+        <GroceryIcon kind={icon} />
+      </span>
       <span>{label}</span>
       <strong>{detail}</strong>
+      <i aria-hidden="true">{ok ? "✓" : "✕"}</i>
     </li>
+  );
+}
+
+function GroceryChecklist({ row }: { row: AreaScore }) {
+  const grocery = row.grocery;
+  if (!grocery) return <p className="muted">Grocery data is not available for this place.</p>;
+  return (
+    <ul className="score-grocery">
+      <GroceryCheck
+        ok={grocery.largeWalkMin != null}
+        icon="store"
+        label="Big store"
+        detail={grocery.largeWalkMin == null ? "None found" : `${Math.round(grocery.largeWalkMin)} min`}
+      />
+      <GroceryCheck
+        ok={grocery.discounterWalkMin != null}
+        icon="tag"
+        label="Discounter"
+        detail={
+          grocery.discounterWalkMin == null
+            ? "None found"
+            : `${Math.round(grocery.discounterWalkMin)} min`
+        }
+      />
+      <GroceryCheck
+        ok={grocery.lateWalkMin != null}
+        icon="late"
+        label="Late opening"
+        detail={grocery.lateWalkMin == null ? "None found" : `${Math.round(grocery.lateWalkMin)} min`}
+      />
+      <GroceryCheck
+        ok={grocery.fasciaCount > 0}
+        icon="chains"
+        label="Distinct chains"
+        detail={`${grocery.fasciaCount} within 800 m`}
+      />
+    </ul>
   );
 }
 
@@ -204,9 +342,9 @@ export default function ScorePanel({
   openCount,
   pois,
   weights,
-  commuteMode,
+  viewMode,
   commutePoiId,
-  onCommuteMode,
+  onViewMode,
   onCommutePoiId,
 }: {
   row: AreaScore;
@@ -215,12 +353,12 @@ export default function ScorePanel({
   openCount: number;
   pois: Poi[];
   weights: Weights;
-  commuteMode: CommuteScoreMode;
+  viewMode: ScoreViewMode;
   commutePoiId: string | null;
-  onCommuteMode: (mode: CommuteScoreMode) => void;
+  onViewMode: (mode: ScoreViewMode) => void;
   onCommutePoiId: (id: string) => void;
 }) {
-  const [population, setPopulation] = useState<ScorePop>("london");
+  const [population, setPopulation] = useState<ScorePop>("shortlist");
   const pool = useMemo(
     () => (population === "shortlist" ? viewRows.filter((item) => !item.excluded) : viewRows),
     [population, viewRows],
@@ -233,25 +371,47 @@ export default function ScorePanel({
         Score <strong>{row.excluded ? "Excluded" : row.score.toFixed(1)}</strong>
         {rank != null ? ` · rank ${rank} of ${openCount}` : ""}
       </p>
-      <div className="score-pop" role="tablist" aria-label="Score population">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={population === "london"}
-          className={population === "london" ? "active" : ""}
-          onClick={() => setPopulation("london")}
-        >
-          All London
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={population === "shortlist"}
-          className={population === "shortlist" ? "active" : ""}
-          onClick={() => setPopulation("shortlist")}
-        >
-          Shortlist
-        </button>
+      <div className="score-controls">
+        <div className="score-pop" role="tablist" aria-label="Score population">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={population === "london"}
+            className={population === "london" ? "active" : ""}
+            onClick={() => setPopulation("london")}
+          >
+            All London
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={population === "shortlist"}
+            className={population === "shortlist" ? "active" : ""}
+            onClick={() => setPopulation("shortlist")}
+          >
+            Shortlist
+          </button>
+        </div>
+        <div className="score-pop" role="tablist" aria-label="Score view">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === "compound"}
+            className={viewMode === "compound" ? "active" : ""}
+            onClick={() => onViewMode("compound")}
+          >
+            Compound
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === "individual"}
+            className={viewMode === "individual" ? "active" : ""}
+            onClick={() => onViewMode("individual")}
+          >
+            Individual
+          </button>
+        </div>
       </div>
       {row.factors.map((factor) => {
         const added = contribution(row, factor.id);
@@ -268,12 +428,10 @@ export default function ScorePanel({
             <FactorBody
               row={row}
               pool={pool}
-              londonRows={viewRows}
               factorId={factor.id}
               pois={pois}
-              commuteMode={commuteMode}
+              viewMode={viewMode}
               commutePoiId={commutePoiId}
-              onCommuteMode={onCommuteMode}
               onCommutePoiId={onCommutePoiId}
             />
           </div>
@@ -310,9 +468,9 @@ function FactorRank({
   const points = pool
     .map((item) => {
       const raw = item.factors.find((factor) => factor.id === factorId)?.raw;
-      return raw == null ? null : { id: item.id, value: raw };
+      return raw == null ? null : { id: item.id, name: item.name, value: raw };
     })
-    .filter((item): item is DistPoint => item != null);
+    .filter((item): item is { id: string; name: string; value: number } => item != null);
   const ranked = rankBest(row.id, points, highGood);
   if (!ranked) return <span className="score-rank">No rank</span>;
   return (
@@ -326,27 +484,20 @@ function CommuteBody({
   row,
   pool,
   pois,
-  commuteMode,
+  viewMode,
   commutePoiId,
-  onCommuteMode,
   onCommutePoiId,
 }: {
   row: AreaScore;
   pool: AreaScore[];
   pois: Poi[];
-  commuteMode: CommuteScoreMode;
+  viewMode: ScoreViewMode;
   commutePoiId: string | null;
-  onCommuteMode: (mode: CommuteScoreMode) => void;
   onCommutePoiId: (id: string) => void;
 }) {
   const selectedPoi = pois.find((poi) => poi.id === commutePoiId) ?? pois[0] ?? null;
   const compound = weightedMinutes(row, pois);
-  const compoundPoints = pool
-    .map((item) => {
-      const value = weightedMinutes(item, pois);
-      return value == null ? null : { id: item.id, value };
-    })
-    .filter((item): item is DistPoint => item != null);
+  const compoundPoints = pointsOf(pool, (item) => weightedMinutes(item, pois));
   const anyOver = pois.some((poi) => placeOver(poi, placeMinutes(row, poi.id)));
   const allWithin =
     pois.length > 0 &&
@@ -359,117 +510,87 @@ function CommuteBody({
     return <p className="muted">No places are on.</p>;
   }
 
+  if (viewMode === "compound") {
+    return (
+      <div className="score-commute">
+        <div className="score-commute-hero">
+          <strong>{compound == null ? "—" : `${Math.round(compound)} min`}</strong>
+          <span className={`score-status ${anyOver ? "over" : allWithin ? "ok" : ""}`}>
+            {anyOver ? "Over limit" : allWithin ? "Within limit" : "No full time"}
+          </span>
+        </div>
+        <p className="score-commute-note">Weighted average minutes of the places that are on.</p>
+        <DistChart
+          label="Weighted average minutes"
+          points={compoundPoints}
+          currentId={row.id}
+          highGood={false}
+          format={(value) => `${Math.round(value)} min`}
+          hideValue
+        />
+        <div className="score-commute-chips">
+          {pois.map((poi) => {
+            const minutes = placeMinutes(row, poi.id);
+            const over = placeOver(poi, minutes);
+            const within = minutes != null && !over;
+            return (
+              <span
+                key={poi.id}
+                className={`score-place-chip ${over ? "over" : within ? "ok" : ""}`}
+              >
+                {poi.name} {minutes == null ? "—" : `${Math.round(minutes)} min`}
+              </span>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  if (!selectedPoi) return null;
+  const minutes = placeMinutes(row, selectedPoi.id);
+  const mode = placeMode(row, selectedPoi.id);
+  const over = placeOver(selectedPoi, minutes);
+  const within =
+    minutes != null &&
+    (selectedPoi.maxTravelMin == null || minutes <= selectedPoi.maxTravelMin);
+  const points = pointsOf(pool, (item) => placeMinutes(item, selectedPoi.id));
   return (
     <div className="score-commute">
-      <div className="score-pop score-commute-mode" role="tablist" aria-label="Commute view">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={commuteMode === "compound"}
-          className={commuteMode === "compound" ? "active" : ""}
-          onClick={() => onCommuteMode("compound")}
+      <label className="sort-field score-commute-pick">
+        Place
+        <select
+          value={selectedPoi.id}
+          onChange={(event) => onCommutePoiId(event.target.value)}
         >
-          Compound
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={commuteMode === "individual"}
-          className={commuteMode === "individual" ? "active" : ""}
-          onClick={() => onCommuteMode("individual")}
-        >
-          Individual
-        </button>
+          {pois.map((poi) => (
+            <option key={poi.id} value={poi.id}>
+              {poi.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="score-commute-hero">
+        <strong>{minutes == null ? "—" : `${Math.round(minutes)} min`}</strong>
+        <span className={`score-status ${over ? "over" : within ? "ok" : ""}`}>
+          {over ? "Over limit" : within ? "Within limit" : "No time"}
+        </span>
+        {mode ? <span className="score-mode-chip">{modeName(mode)}</span> : null}
       </div>
-      {commuteMode === "compound" ? (
-        <>
-          <div className="score-commute-hero">
-            <strong>{compound == null ? "—" : `${Math.round(compound)} min`}</strong>
-            <span className={`score-status ${anyOver ? "over" : allWithin ? "ok" : ""}`}>
-              {anyOver ? "Over limit" : allWithin ? "Within limit" : "No full time"}
-            </span>
-          </div>
-          <p className="score-commute-note">Weighted average minutes of the places that are on.</p>
-          <DistChart
-            label="Weighted average minutes"
-            points={compoundPoints}
-            currentId={row.id}
-            highGood={false}
-            format={(value) => `${Math.round(value)} min`}
-            hideValue
-          />
-          <div className="score-commute-chips">
-            {pois.map((poi) => {
-              const minutes = placeMinutes(row, poi.id);
-              const over = placeOver(poi, minutes);
-              const within = minutes != null && !over;
-              return (
-                <span
-                  key={poi.id}
-                  className={`score-place-chip ${over ? "over" : within ? "ok" : ""}`}
-                >
-                  {poi.name} {minutes == null ? "—" : `${Math.round(minutes)} min`}
-                </span>
-              );
-            })}
-          </div>
-        </>
-      ) : selectedPoi ? (
-        <>
-          <label className="sort-field score-commute-pick">
-            Place
-            <select
-              value={selectedPoi.id}
-              onChange={(event) => onCommutePoiId(event.target.value)}
-            >
-              {pois.map((poi) => (
-                <option key={poi.id} value={poi.id}>
-                  {poi.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          {(() => {
-            const minutes = placeMinutes(row, selectedPoi.id);
-            const mode = placeMode(row, selectedPoi.id);
-            const over = placeOver(selectedPoi, minutes);
-            const within =
-              minutes != null &&
-              (selectedPoi.maxTravelMin == null || minutes <= selectedPoi.maxTravelMin);
-            const points = pool
-              .map((item) => {
-                const value = placeMinutes(item, selectedPoi.id);
-                return value == null ? null : { id: item.id, value };
-              })
-              .filter((item): item is DistPoint => item != null);
-            return (
-              <>
-                <div className="score-commute-hero">
-                  <strong>{minutes == null ? "—" : `${Math.round(minutes)} min`}</strong>
-                  <span className={`score-status ${over ? "over" : within ? "ok" : ""}`}>
-                    {over ? "Over limit" : within ? "Within limit" : "No time"}
-                  </span>
-                  {mode ? <span className="score-mode-chip">{modeName(mode)}</span> : null}
-                </div>
-                <DistChart
-                  label={`${selectedPoi.name} minutes`}
-                  points={points}
-                  currentId={row.id}
-                  highGood={false}
-                  format={(value) => `${Math.round(value)} min`}
-                  ticks={
-                    selectedPoi.maxTravelMin == null
-                      ? []
-                      : [{ value: selectedPoi.maxTravelMin, label: "Limit" }]
-                  }
-                  warn={over}
-                  hideValue
-                />
-              </>
-            );
-          })()}
-        </>
-      ) : null}
+      <DistChart
+        label={`${selectedPoi.name} minutes`}
+        points={points}
+        currentId={row.id}
+        highGood={false}
+        format={(value) => `${Math.round(value)} min`}
+        ticks={
+          selectedPoi.maxTravelMin == null
+            ? []
+            : [{ value: selectedPoi.maxTravelMin, label: "Limit" }]
+        }
+        warn={over}
+        hideValue
+      />
     </div>
   );
 }
@@ -477,39 +598,28 @@ function CommuteBody({
 function FactorBody({
   row,
   pool,
-  londonRows,
   factorId,
   pois,
-  commuteMode,
+  viewMode,
   commutePoiId,
-  onCommuteMode,
   onCommutePoiId,
 }: {
   row: AreaScore;
   pool: AreaScore[];
-  londonRows: AreaScore[];
   factorId: FactorId;
   pois: Poi[];
-  commuteMode: CommuteScoreMode;
+  viewMode: ScoreViewMode;
   commutePoiId: string | null;
-  onCommuteMode: (mode: CommuteScoreMode) => void;
   onCommutePoiId: (id: string) => void;
 }) {
   if (factorId === "affordability") {
-    const points = pool
-      .map((item) => (item.rentPerBed == null ? null : { id: item.id, value: item.rentPerBed }))
-      .filter((item): item is DistPoint => item != null);
-    const londonMedian = medianOf(
-      londonRows.map((item) => item.rentPerBed).filter((value): value is number => value != null),
-    );
     return (
       <DistChart
         label="Rent per bed"
-        points={points}
+        points={pointsOf(pool, (item) => item.rentPerBed)}
         currentId={row.id}
         highGood={false}
         format={money}
-        ticks={londonMedian == null ? [] : [{ value: londonMedian, label: "London median" }]}
       />
     );
   }
@@ -520,55 +630,44 @@ function FactorBody({
         row={row}
         pool={pool}
         pois={pois}
-        commuteMode={commuteMode}
+        viewMode={viewMode}
         commutePoiId={commutePoiId}
-        onCommuteMode={onCommuteMode}
         onCommutePoiId={onCommutePoiId}
       />
     );
   }
 
   if (factorId === "wellbeing") {
-    const density = pool
-      .map((item) =>
-        item.character?.heritageDensity == null
-          ? null
-          : { id: item.id, value: item.character.heritageDensity },
-      )
-      .filter((item): item is DistPoint => item != null);
-    const conservation = pool
-      .map((item) =>
-        item.character?.conservationPct == null
-          ? null
-          : { id: item.id, value: item.character.conservationPct },
-      )
-      .filter((item): item is DistPoint => item != null);
-    const scenic = pool
-      .map((item) =>
-        item.character?.scenicScore == null
-          ? null
-          : { id: item.id, value: item.character.scenicScore },
-      )
-      .filter((item): item is DistPoint => item != null);
+    if (viewMode === "compound") {
+      return (
+        <DistChart
+          label="Character score"
+          points={pointsOf(pool, (item) => combinedScore(item.character?.raw))}
+          currentId={row.id}
+          highGood
+          format={(value) => value.toFixed(1)}
+        />
+      );
+    }
     return (
       <>
         <DistChart
           label="Listed buildings per km²"
-          points={density}
+          points={pointsOf(pool, (item) => item.character?.heritageDensity)}
           currentId={row.id}
           highGood
           format={(value) => value.toFixed(1)}
         />
         <DistChart
           label="Conservation area"
-          points={conservation}
+          points={pointsOf(pool, (item) => item.character?.conservationPct)}
           currentId={row.id}
           highGood
           format={(value) => `${value.toFixed(0)}%`}
         />
         <DistChart
           label="Scenic rating"
-          points={scenic}
+          points={pointsOf(pool, (item) => item.character?.scenicScore)}
           currentId={row.id}
           highGood
           format={(value) => value.toFixed(2)}
@@ -578,16 +677,10 @@ function FactorBody({
   }
 
   if (factorId === "safety") {
-    const points = pool
-      .map((item) => {
-        const raw = item.factors.find((factor) => factor.id === "safety")?.raw;
-        return raw == null ? null : { id: item.id, value: raw };
-      })
-      .filter((item): item is DistPoint => item != null);
     return (
       <DistChart
         label="Offences per 1,000"
-        points={points}
+        points={pointsOf(pool, (item) => item.factors.find((factor) => factor.id === "safety")?.raw)}
         currentId={row.id}
         highGood={false}
         format={(value) => value.toFixed(1)}
@@ -596,29 +689,30 @@ function FactorBody({
   }
 
   if (factorId === "transit") {
-    const minutes = pool
-      .map((item) =>
-        item.zone1?.meanMinutes == null ? null : { id: item.id, value: item.zone1.meanMinutes },
-      )
-      .filter((item): item is DistPoint => item != null);
-    const reach = pool
-      .map((item) =>
-        item.zone1?.reachable30 == null ? null : { id: item.id, value: item.zone1.reachable30 },
-      )
-      .filter((item): item is DistPoint => item != null);
+    if (viewMode === "compound") {
+      return (
+        <DistChart
+          label="Zone 1 score"
+          points={pointsOf(pool, (item) => combinedScore(item.zone1?.raw))}
+          currentId={row.id}
+          highGood
+          format={(value) => value.toFixed(1)}
+        />
+      );
+    }
     const zone1Count = row.zone1?.zone1Count ?? 71;
     return (
       <>
         <DistChart
           label="Average minutes to Zone 1"
-          points={minutes}
+          points={pointsOf(pool, (item) => item.zone1?.meanMinutes)}
           currentId={row.id}
           highGood={false}
           format={(value) => `${Math.round(value)} min`}
         />
         <DistChart
           label="Zone 1 stations within 30 min"
-          points={reach}
+          points={pointsOf(pool, (item) => item.zone1?.reachable30)}
           currentId={row.id}
           highGood
           format={(value) => `${Math.round(value)} of ${zone1Count}`}
@@ -628,61 +722,80 @@ function FactorBody({
   }
 
   if (factorId === "grocery") {
-    const grocery = row.grocery;
-    if (!grocery) return <p className="muted">Grocery data is not available for this place.</p>;
+    if (!row.grocery) return <p className="muted">Grocery data is not available for this place.</p>;
+    if (viewMode === "compound") {
+      return (
+        <>
+          <DistChart
+            label="Grocery score"
+            points={pointsOf(pool, (item) => item.grocery?.index)}
+            currentId={row.id}
+            highGood
+            format={(value) => value.toFixed(1)}
+          />
+          <GroceryChecklist row={row} />
+        </>
+      );
+    }
     return (
-      <ul className="score-grocery">
-        <GroceryCheck
-          ok={grocery.largeWalkMin != null}
-          label="Big store"
-          detail={grocery.largeWalkMin == null ? "None found" : `${Math.round(grocery.largeWalkMin)} min`}
+      <>
+        <DistChart
+          label="Walk to nearest big store"
+          points={pointsOf(pool, (item) => item.grocery?.largeWalkMin)}
+          currentId={row.id}
+          highGood={false}
+          format={(value) => `${Math.round(value)} min`}
         />
-        <GroceryCheck
-          ok={grocery.discounterWalkMin != null}
-          label="Discounter"
-          detail={
-            grocery.discounterWalkMin == null
-              ? "None found"
-              : `${Math.round(grocery.discounterWalkMin)} min`
-          }
+        <DistChart
+          label="Walk to nearest discounter"
+          points={pointsOf(pool, (item) => item.grocery?.discounterWalkMin)}
+          currentId={row.id}
+          highGood={false}
+          format={(value) => `${Math.round(value)} min`}
         />
-        <GroceryCheck
-          ok={grocery.lateWalkMin != null}
-          label="Late-opening"
-          detail={grocery.lateWalkMin == null ? "None found" : `${Math.round(grocery.lateWalkMin)} min`}
+        <DistChart
+          label="Walk to nearest late store"
+          points={pointsOf(pool, (item) => item.grocery?.lateWalkMin)}
+          currentId={row.id}
+          highGood={false}
+          format={(value) => `${Math.round(value)} min`}
         />
-        <GroceryCheck
-          ok={grocery.fasciaCount > 0}
+        <DistChart
           label="Distinct chains"
-          detail={`${grocery.fasciaCount} within 800 m`}
+          points={pointsOf(pool, (item) => item.grocery?.fasciaCount)}
+          currentId={row.id}
+          highGood
+          format={(value) => `${Math.round(value)}`}
         />
-      </ul>
+        <GroceryChecklist row={row} />
+      </>
     );
   }
 
   if (factorId === "green") {
-    const share = pool
-      .map((item) =>
-        item.green?.greenSharePct == null ? null : { id: item.id, value: item.green.greenSharePct },
-      )
-      .filter((item): item is DistPoint => item != null);
-    const walk = pool
-      .map((item) =>
-        item.green?.parkWalkMin == null ? null : { id: item.id, value: item.green.parkWalkMin },
-      )
-      .filter((item): item is DistPoint => item != null);
+    if (viewMode === "compound") {
+      return (
+        <DistChart
+          label="Green cover score"
+          points={pointsOf(pool, (item) => combinedScore(item.green?.raw))}
+          currentId={row.id}
+          highGood
+          format={(value) => value.toFixed(1)}
+        />
+      );
+    }
     return (
       <>
         <DistChart
           label="Green cover"
-          points={share}
+          points={pointsOf(pool, (item) => item.green?.greenSharePct)}
           currentId={row.id}
           highGood
           format={(value) => `${value.toFixed(1)}%`}
         />
         <DistChart
           label={row.green?.parkName ? `Walk to ${row.green.parkName}` : "Walk to nearest park"}
-          points={walk}
+          points={pointsOf(pool, (item) => item.green?.parkWalkMin)}
           currentId={row.id}
           highGood={false}
           format={(value) => `${Math.round(value)} min`}
