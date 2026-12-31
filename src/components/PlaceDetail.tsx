@@ -41,6 +41,7 @@ import { displayedMinutes, visibleModes } from "../scoring/visibleModes";
 import {
   BEDROOM_RULES,
   FACTOR_LABELS,
+  FACTOR_TOOLTIPS,
   HOME_LABELS,
   type Poi,
 } from "../state/types";
@@ -76,19 +77,38 @@ function factorRawLabel(row: AreaScore, factorId: FactorId): string {
   if (!factor || factor.raw == null) return "Not published";
   if (factorId === "affordability") return `${money(factor.raw)} per bed`;
   if (factorId === "safety") return `${factor.raw.toFixed(1)} offences per 1,000`;
-  if (factorId === "green") return `${factor.raw.toFixed(1)}%`;
+  if (factorId === "green") {
+    const green = row.green;
+    if (!green || green.greenSharePct == null) return "Not published";
+    const park =
+      green.parkName && green.parkWalkMin != null
+        ? `${green.parkName}, ${Math.round(green.parkWalkMin)} min walk`
+        : "no park walk";
+    return `${green.greenSharePct.toFixed(1)}% green · ${park}`;
+  }
   if (factorId === "grocery") return `${factor.raw.toFixed(1)} / 100`;
   if (factorId === "proximity") return `${factor.raw.toFixed(2)} commute score`;
   if (factorId === "wellbeing") {
-    const happiness = row.area.wellbeing.happiness;
-    return happiness == null
-      ? `${factor.raw.toFixed(2)} wellbeing score`
-      : `${factor.raw.toFixed(2)} wellbeing score · happiness ${happiness.toFixed(2)}`;
+    const character = row.character;
+    if (!character) return "Not published";
+    const listed =
+      character.listedWeighted == null
+        ? "listed buildings not published"
+        : `${character.listedWeighted} weighted listed buildings (${character.listedGradeI ?? 0} Grade I, ${character.listedGradeIIStar ?? 0} Grade II*)`;
+    const conservation =
+      character.conservationPct == null
+        ? "conservation not published"
+        : `${character.conservationPct.toFixed(0)}% in ${character.conservationName ?? "a conservation area"}`;
+    const scenic =
+      character.scenicScore == null
+        ? "scenic score not published"
+        : `scenic ${character.scenicScore.toFixed(2)}`;
+    return `${listed} · ${conservation} · ${scenic}`;
   }
   if (factorId === "transit") {
-    return row.station
-      ? `${factor.raw} line${factor.raw === 1 ? "" : "s"}`
-      : `PTAL ${factor.raw.toFixed(1)}`;
+    const zone1 = row.zone1;
+    if (!zone1 || zone1.meanMinutes == null || zone1.reachable30 == null) return "Not published";
+    return `Avg ${Math.round(zone1.meanMinutes)} min to Zone 1 · ${Math.round(zone1.reachable30)} of ${zone1.zone1Count} Zone 1 stations within 30 min`;
   }
   return String(factor.raw);
 }
@@ -560,7 +580,7 @@ export default function PlaceDetail({
             return (
               <div className="score-compare" key={factor.id}>
                 <div className="score-compare-head">
-                  <strong>{FACTOR_LABELS[factor.id]}</strong>
+                  <strong title={FACTOR_TOOLTIPS[factor.id]}>{FACTOR_LABELS[factor.id]}</strong>
                   <span>{factorRawLabel(row, factor.id)}</span>
                 </div>
                 {factor.raw == null ? (
@@ -792,17 +812,21 @@ export default function PlaceDetail({
               <strong>{row.station?.wardName ?? "Borough"}</strong>
             </div>
             <div className="fact">
-              <span className="muted">Wellbeing happiness</span>
-              <strong>{num(row.area.wellbeing.happiness)}</strong>
+              <span className="muted">Green share</span>
+              <strong>{row.green?.greenSharePct == null ? "Not published" : `${row.green.greenSharePct.toFixed(1)}%`}</strong>
             </div>
             <div className="fact">
-              <span className="muted">Green cover</span>
-              <strong>{num(row.area.greenCoverPct, 1)}%</strong>
-            </div>
-            <div className="fact">
-              <span className="muted">Borough PTAL</span>
+              <span className="muted">Zone 1 access</span>
               <strong>
-                {num(row.area.ptal.averageIndex, 1)} · {row.area.ptal.band}
+                {row.zone1?.meanMinutes == null
+                  ? "Not published"
+                  : `${Math.round(row.zone1.meanMinutes)} min`}
+              </strong>
+            </div>
+            <div className="fact">
+              <span className="muted">Character & scenery</span>
+              <strong>
+                {row.character?.raw == null ? "Not published" : row.character.raw.toFixed(2)}
               </strong>
             </div>
           </div>
@@ -835,7 +859,6 @@ export default function PlaceDetail({
                 {row.station.crime.granularity}.
               </p>
             ) : null}
-            {row.area.wellbeing.note ? <p className="muted">{row.area.wellbeing.note}</p> : null}
             <ul className="source-mini">
               {sources
                 .filter((source) => source.id !== "ons-london-rent-2026q1")

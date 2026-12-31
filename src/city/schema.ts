@@ -32,15 +32,6 @@ export interface AreaRecord {
   population: number;
   rent: Record<HomeSize, RentBand>;
   listingRent?: Record<HomeSize, StationRent>;
-  wellbeing: {
-    year: string;
-    happiness: number | null;
-    lifeSatisfaction: number | null;
-    worthwhile: number | null;
-    anxiety: number | null;
-    marking?: string;
-    note?: string;
-  };
   crime: {
     offences: number;
     ratePer1000: number;
@@ -48,11 +39,49 @@ export interface AreaRecord {
     sourceId: string;
     note: string;
   };
-  greenCoverPct: number;
-  ptal: {
+  greenCoverPct?: number;
+  ptal?: {
     averageIndex: number;
     band: string;
   };
+}
+
+export interface GreenAccessRecord {
+  id: string;
+  greenSharePct: number | null;
+  parkName: string | null;
+  parkWalkMin: number | null;
+  parkAccess: number | null;
+  raw: number | null;
+}
+
+export interface Zone1AccessRecord {
+  id: string;
+  meanMinutes: number | null;
+  reachable30: number | null;
+  zone1Count: number;
+  meanChanges: number | null;
+  raw: number | null;
+}
+
+export interface CharacterRecord {
+  id: string;
+  listedWeighted: number | null;
+  listedGradeI: number | null;
+  listedGradeIIStar: number | null;
+  listedGradeII: number | null;
+  conservationPct: number | null;
+  conservationName: string | null;
+  scenicScore: number | null;
+  scenicPoints: number | null;
+  scenicFallback: boolean;
+  raw: number | null;
+}
+
+export interface ScoreMetricBundle<T> {
+  builtAt: string;
+  stations: Record<string, T>;
+  boroughs: Record<string, T>;
 }
 
 export interface PlaceRecord {

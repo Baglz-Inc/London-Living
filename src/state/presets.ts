@@ -109,8 +109,8 @@ export const PRESETS: Preset[] = [
   },
   {
     id: "safety",
-    name: "Safety and wellbeing",
-    summary: "Put safety and wellbeing first.",
+    name: "Safety and character",
+    summary: "Put safety and character and scenery first.",
     factorOrder: [
       "safety",
       "wellbeing",

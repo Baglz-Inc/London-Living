@@ -36,7 +36,7 @@ npm run preview
 - Focus results zooms to the qualifying stations and the pins. All London zooms out to Greater London.
 - The map zooms to the results when you apply a preset, move a pin, or change a travel or budget limit.
 - The map always draws the borough lines. An old address that turned the borough lines off does not hide them.
-- You can show or hide the station dots.
+- Station dots show the candidate stations. The selected station and the hovered station also show. You can hide the station dots.
 - The Strict rent switch is off at first. The address stores the switch. Rent uses only known listings. The typical rent is the median of the trimmed, time-adjusted listings of the chosen size. A station needs at least 4 listings of that size. Below that, the station stays excluded, and the reason names the listing count. The station stays searchable and openable, and its listings still show. The rent check uses the lower of the listing median and the lower quartile. When the switch is off, a station uses listings within 800 m. When the switch is on, a station uses a listing when the stored listing coordinate lies inside this station's zone. The 800 m radius does not apply in this mode. A district-only listing uses the same stored coordinate as in normal mode. If two stations share one zone, both stations may use that zone. The selection area is the only difference between the two modes.
 - The map uses a light grey basemap and MapLibre GL JS. The Topology tab uses a dark grey basemap. The map does not need a map API key.
 - The legend shows a red to amber to green score scale, the excluded colour, and the pin colour.
@@ -62,7 +62,7 @@ npm run preview
   - Hockey at Alexandra Palace, maximum 60 minutes, public transport and walking on, cycling off.
   - Paddington, maximum 30 minutes, all three modes on.
   - Climbing at Westway Climbing Centre, 1 Crowthorne Road, W10 6RP, latitude 51.515408, longitude -0.220747, maximum 60 minutes, all three modes on. The Climbing pin keeps these coordinates. The app does not snap it to a station.
-- Liam's setup uses this factor order: rent per bed, commute, safety, groceries, green cover, public transport, wellbeing. No factor is off.
+- Liam's setup uses this factor order: rent per bed, commute, safety, groceries, green cover, Zone 1 access, Character & scenery. No factor is off.
 - Liam's setup uses the 3-bed shared household and a maximum rent of £1,500 per bed. The grocery walk limits stay empty.
 - The Rent tab uses short labels: Home size, Max per bed, Big supermarket, and Open late. An info mark shows the longer rule.
 - A click on Liam's setup sets the same values as a fresh load.
@@ -76,10 +76,10 @@ The app computes one score from 0 to 100.
 
 1. Proximity. For each pin, the app computes walking time, cycling time, and transit time when that mode is on. It keeps the fastest allowed time. It converts that time with `1 / (1 + minutes / 20)`. It then takes a weighted mean across pins.
 2. Affordability. The app uses rent per bed per month. Lower rent gives a higher score after min-max normalisation. The score uses the typical rent. A rent cap uses the lower of the typical rent and the lower quartile.
-3. Wellbeing. The app uses the ONS borough wellbeing scores. A station uses the wellbeing scores of its borough.
+3. Character & scenery. The factor id stays `wellbeing`. The build computes the score for each station zone. Heritage is 40 percent. It uses the density of Historic England listed buildings per square kilometre. Grade I counts 3, Grade II* counts 2, and Grade II counts 1. The build uses `log1p` of that density before it scales the value from 0 to 1. Conservation is 30 percent. It is the percent of the zone inside a conservation area. Scenic is 30 percent. It is the mean predicted scenicness of points inside the zone. If a zone has no scenic points, the build uses points within 500 m. If none exist, the scenic input stays neutral. The build scales each input from 0 to 1 across stations, then combines them. The app then min-maxes the combined value. A borough uses the same method on the borough boundary.
 4. Safety. A station uses the ward crime rate when the ward offence count and the ward population are both available. If either value is missing, the station uses the borough rate. The detail panel shows the grain.
-5. Green cover. The app uses the borough green-cover percentage.
-6. Public transport. A station uses the number of lines in the bundled graph. A borough uses the borough average PTAL index.
+5. Green cover. The build computes the score for each station zone. Green share is the percent of the zone classed as tree cover, shrubland, grassland, or herbaceous wetland in ESA WorldCover 10 m 2021. Park access is the walk from the station to the nearest access point of a public park, playing field, play space, or other sports facility of at least 2 hectares. The walk uses straight-line distance times 1.25 at 4.8 km/h. If a site has no access point, the walk uses the site edge. The park score is `1 / (1 + minutes / 10)`. The build scales green share and park access from 0 to 1 across stations. The raw score is half green share and half park access. A borough uses the same method. The borough park walk starts at the borough centroid.
+6. Zone 1 access. The factor id stays `transit`. The build stores the result in `public/data/london/zone1-access.json`. For each station, the build runs the rail and bus graph to every Zone 1 station. The search uses the same waits and change penalties as journeys. It starts at the station. A walk-only path does not count. A station is in Zone 1 when its TfL fare zone includes 1, including a Zone 1 and Zone 2 boundary. The raw score is 70 percent inverted mean minutes and 30 percent the share of Zone 1 stations reachable within 30 minutes. The build scales both parts from 0 to 1 across stations. A borough uses the average of its stations.
 7. Grocery index. The app scores nearby grocery stores from 0 to 100.
 
 The app does not use typed factor weights. It converts the factor priority list into weights with the rank-order centroid method. For `n` factors that are on, the weight of rank `i` is `(1 / n) * sum(1 / k for k from i to n)`. The same method sets the pin weights from the pin order. A factor that is off has weight 0.
@@ -193,12 +193,15 @@ The files in `public/data/london/` come from `scripts/fetch-london-data.py` and 
 | Ward boundaries | ONS Wards | December 2025 |
 | MSOA population-weighted centroids | ONS Open Geography | December 2021 |
 | Station postcode district | postcodes.io reverse lookup at build time | Download date of the data build |
-| Happiness, life satisfaction, worthwhile, anxiety | ONS Personal well-being | April 2022 to March 2023 |
 | Borough crime | Metropolitan Police and Home Office | December 2025 to November 2026, and year ending June 2026 for the City of London |
 | Ward crime | Metropolitan Police ward file, London Datastore | December 2025 to November 2026 |
 | Ward population | Nomis / ONS small-area population estimates | Mid-2025 |
-| Green cover | GLA Green Cover | 2024 |
-| Borough PTAL | TfL | 2015 |
+| Green share | ESA WorldCover 10 m 2021 v200 | 2021 |
+| Public parks and access points | OS Open Greenspace | October 2026 |
+| Fare zones | TfL StopPoint | Download date of the data build |
+| Listed buildings | Historic England National Heritage List for England | Download date of the data build |
+| Conservation areas | GLA London conservation areas | December 2025 |
+| Scenic predictions | Seresinhe, Preis and Moat, Dryad | 2017 |
 | Station coordinates and line links | TfL route sequences | Download date of the data build |
 | National Rail calling patterns and running times | Planar Network GB rail GTFS, from the Network Rail timetable | Feed of 30 December 2026, weekday 6 January 2027 |
 | Bus stops and route sequences | TfL Unified API | Download date of the data build |
@@ -212,8 +215,9 @@ The files in `public/data/london/` come from `scripts/fetch-london-data.py` and 
 
 The scripts do not invent missing values.
 
-- ONS suppresses City of London wellbeing estimates. Those fields stay empty.
 - The Metropolitan Police ward file does not include the City of London. City stations use the borough crime rate.
+- If a station zone has no scenic point inside it and none within 500 m, the scenic input stays neutral.
+- If a factor has no published value, the app uses a neutral score of 0.5 for that factor.
 - Some City of London wards have no Nomis population in the mid-2025 ward table. Those stations use the borough crime rate.
 - Crime totals exclude fraud.
 
@@ -222,6 +226,9 @@ To rebuild the local data files:
 ```bash
 python3 -m pip install -r scripts/requirements.txt
 python3 scripts/fetch-london-data.py
+python3 scripts/build_green_access.py
+python3 scripts/build_zone1_access.py
+python3 scripts/build_character.py
 python3 scripts/build_line_geometry.py
 python3 scripts/build_edge_geometry.py
 python3 scripts/check_edge_geometry.py
@@ -242,7 +249,10 @@ The London files follow a city schema:
 - `public/data/<city>/edge-shapes.json` holds one track path for each graph edge.
 - `public/data/<city>/groceries.json` holds grocery stores and opening hours.
 - `public/data/<city>/rent-sources.json` lists the rental listing datasets.
+- `public/data/<city>/green-access.json` holds green share and park access.
+- `public/data/<city>/zone1-access.json` holds Zone 1 access.
+- `public/data/<city>/character.json` holds Character & scenery.
 
 ## Licence notes
 
-ONS, GLA, TfL, Home Office, and Nomis files use the Open Government Licence unless a source note says otherwise. Boundary files also contain Ordnance Survey data. Postcode district outlines come from Wikipedia and use the Creative Commons Attribution-ShareAlike 3.0 licence. Each rental listing dataset keeps the licence stated on its source page. Some source pages state no licence. Geolytix Retail Points uses CC0. The required attribution is: Retail Points © Geolytix copyright and database right 2026. OpenStreetMap data uses the Open Database Licence. Map tiles come from Esri World Light Gray Canvas and Esri World Dark Gray Canvas. The map renderer is MapLibre GL JS.
+ONS, GLA, TfL, Home Office, Nomis, Historic England, and OS Open Greenspace files use the Open Government Licence unless a source note says otherwise. Boundary files and the conservation areas also contain Ordnance Survey data. ESA WorldCover uses the Creative Commons Attribution 4.0 licence. The scenic predictions use CC0. Postcode district outlines come from Wikipedia and use the Creative Commons Attribution-ShareAlike 3.0 licence. Each rental listing dataset keeps the licence stated on its source page. Some source pages state no licence. Geolytix Retail Points uses CC0. The required attribution is: Retail Points © Geolytix copyright and database right 2026. OpenStreetMap data uses the Open Database Licence. Map tiles come from Esri World Light Gray Canvas and Esri World Dark Gray Canvas. The map renderer is MapLibre GL JS.

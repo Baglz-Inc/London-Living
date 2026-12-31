@@ -1,9 +1,12 @@
 import type {
   AreaRecord,
   BoroughGeometry,
+  CharacterRecord,
   FactorId,
+  GreenAccessRecord,
   HomeSize,
   StationRecord,
+  Zone1AccessRecord,
 } from "../city/schema";
 import type { ConstraintMode, Poi, Weights } from "../state/types";
 import { HOME_BEDS } from "../state/types";
@@ -45,6 +48,9 @@ export interface AreaScore {
   rentConfidence: "High" | "Medium" | "Low" | null;
   rentLabel: string;
   grocery: GrocerySummary | null;
+  green: GreenAccessRecord | null;
+  zone1: Zone1AccessRecord | null;
+  character: CharacterRecord | null;
 }
 
 export interface GroceryLimits {
@@ -64,11 +70,6 @@ function minMax(values: number[], invert: boolean): (value: number) => number {
   };
 }
 
-function mean(values: number[]): number | null {
-  if (!values.length) return null;
-  return values.reduce((sum, value) => sum + value, 0) / values.length;
-}
-
 function proximityRaw(journeys: PoiJourney[], pois: Poi[]): number | null {
   const active = pois.filter((poi) => poi.weight > 0);
   if (!active.length) return null;
@@ -82,27 +83,6 @@ function proximityRaw(journeys: PoiJourney[], pois: Poi[]): number | null {
     total += poi.weight;
   }
   return total === 0 ? null : weighted / total;
-}
-
-function wellbeingRaw(
-  area: AreaRecord,
-  norms: {
-    happiness: (value: number) => number;
-    lifeSatisfaction: (value: number) => number;
-    worthwhile: (value: number) => number;
-    anxiety: (value: number) => number;
-  },
-): number | null {
-  const parts: number[] = [];
-  if (area.wellbeing.happiness != null) parts.push(norms.happiness(area.wellbeing.happiness));
-  if (area.wellbeing.lifeSatisfaction != null) {
-    parts.push(norms.lifeSatisfaction(area.wellbeing.lifeSatisfaction));
-  }
-  if (area.wellbeing.worthwhile != null) {
-    parts.push(norms.worthwhile(area.wellbeing.worthwhile));
-  }
-  if (area.wellbeing.anxiety != null) parts.push(norms.anxiety(area.wellbeing.anxiety));
-  return mean(parts);
 }
 
 function compoundScore(factors: FactorScore[]): number {
@@ -226,28 +206,9 @@ function sortRows(rows: AreaScore[], sortMode: "score" | "rentPerBed"): AreaScor
   });
 }
 
-function buildNorms(areas: AreaRecord[]) {
-  const happiness = areas
-    .map((area) => area.wellbeing.happiness)
-    .filter((value): value is number => value != null);
-  const life = areas
-    .map((area) => area.wellbeing.lifeSatisfaction)
-    .filter((value): value is number => value != null);
-  const worthwhile = areas
-    .map((area) => area.wellbeing.worthwhile)
-    .filter((value): value is number => value != null);
-  const anxiety = areas
-    .map((area) => area.wellbeing.anxiety)
-    .filter((value): value is number => value != null);
-  if (!happiness.length || !life.length || !worthwhile.length || !anxiety.length) {
-    return null;
-  }
-  return {
-    happiness: minMax(happiness, false),
-    lifeSatisfaction: minMax(life, false),
-    worthwhile: minMax(worthwhile, false),
-    anxiety: minMax(anxiety, true),
-  };
+function rawNorm(values: Array<number | null | undefined>): ((value: number) => number) | null {
+  const known = values.filter((value): value is number => value != null);
+  return known.length ? minMax(known, false) : null;
 }
 
 export function scoreAreas(
@@ -263,7 +224,10 @@ export function scoreAreas(
   sortMode: "score" | "rentPerBed",
   groceryById: Map<string, GrocerySummary>,
   groceryLimits: GroceryLimits,
-  searches?: SearchResult[],
+  searches: SearchResult[] | undefined,
+  greenById: Map<string, GreenAccessRecord>,
+  zone1ById: Map<string, Zone1AccessRecord>,
+  characterById: Map<string, CharacterRecord>,
 ): AreaScore[] {
   const geometryById = new Map(
     geometry.features.map((feature) => [feature.properties.id, feature.geometry]),
@@ -275,13 +239,11 @@ export function scoreAreas(
     .map((area) => area.listingRent?.[flatSize]?.perBed)
     .filter((value): value is number => value != null);
   const crimeRates = areas.map((area) => area.crime.ratePer1000);
-  const green = areas.map((area) => area.greenCoverPct);
-  const transit = areas.map((area) => area.ptal.averageIndex);
   const rentNorm = rents.length ? minMax(rents, true) : null;
   const safetyNorm = minMax(crimeRates, true);
-  const greenNorm = minMax(green, false);
-  const transitNorm = minMax(transit, false);
-  const wellbeingNorms = buildNorms(areas);
+  const greenNorm = rawNorm(areas.map((area) => greenById.get(area.id)?.raw));
+  const transitNorm = rawNorm(areas.map((area) => zone1ById.get(area.id)?.raw));
+  const characterNorm = rawNorm(areas.map((area) => characterById.get(area.id)?.raw));
 
   const scored = areas.map((area) => {
     const shape = geometryById.get(area.id);
@@ -319,7 +281,9 @@ export function scoreAreas(
     const thinSample = listingCountReason(listing?.listingCount ?? 0, "inside this borough");
     if (thinSample) exclusionReasons.unshift(thinSample);
     const proximity = proximityRaw(poiJourneys, pois);
-    const wellbeing = wellbeingNorms ? wellbeingRaw(area, wellbeingNorms) : null;
+    const green = greenById.get(area.id) ?? null;
+    const zone1 = zone1ById.get(area.id) ?? null;
+    const character = characterById.get(area.id) ?? null;
     const factors: FactorScore[] = [
       { id: "proximity", raw: proximity, normalised: proximity, weight: weights.proximity },
       {
@@ -328,7 +292,13 @@ export function scoreAreas(
         normalised: rentPerBed != null && rentNorm ? rentNorm(rentPerBed) : null,
         weight: weights.affordability,
       },
-      { id: "wellbeing", raw: wellbeing, normalised: wellbeing, weight: weights.wellbeing },
+      {
+        id: "wellbeing",
+        raw: character?.raw ?? null,
+        normalised:
+          character?.raw != null && characterNorm ? characterNorm(character.raw) : null,
+        weight: weights.wellbeing,
+      },
       {
         id: "safety",
         raw: area.crime.ratePer1000,
@@ -337,14 +307,14 @@ export function scoreAreas(
       },
       {
         id: "green",
-        raw: area.greenCoverPct,
-        normalised: greenNorm(area.greenCoverPct),
+        raw: green?.raw ?? null,
+        normalised: green?.raw != null && greenNorm ? greenNorm(green.raw) : null,
         weight: weights.green,
       },
       {
         id: "transit",
-        raw: area.ptal.averageIndex,
-        normalised: transitNorm(area.ptal.averageIndex),
+        raw: zone1?.raw ?? null,
+        normalised: zone1?.raw != null && transitNorm ? transitNorm(zone1.raw) : null,
         weight: weights.transit,
       },
       {
@@ -373,6 +343,9 @@ export function scoreAreas(
       rentConfidence: listing?.confidence ?? null,
       rentLabel: listing?.label ?? "Rent is not published for this borough.",
       grocery,
+      green,
+      zone1,
+      character,
     };
   });
 
@@ -394,8 +367,11 @@ export function scoreStations(
   sortMode: "score" | "rentPerBed",
   groceryById: Map<string, GrocerySummary>,
   groceryLimits: GroceryLimits,
-  searches?: SearchResult[],
-  strictRent = false,
+  searches: SearchResult[] | undefined,
+  strictRent: boolean,
+  greenById: Map<string, GreenAccessRecord>,
+  zone1ById: Map<string, Zone1AccessRecord>,
+  characterById: Map<string, CharacterRecord>,
 ): AreaScore[] {
   const areaById = new Map(areas.map((area) => [area.id, area]));
   const resolvedSearches = searches ?? pois.map((poi) => searchFromPoi(poi, graph));
@@ -404,15 +380,11 @@ export function scoreStations(
     .map((station) => station.rent[flatSize]?.perBed)
     .filter((value): value is number => value != null);
   const crimeRates = stations.map((station) => station.crime.ratePer1000);
-  const green = stations
-    .map((station) => areaById.get(station.boroughId)?.greenCoverPct)
-    .filter((value): value is number => value != null);
-  const connectivity = stations.map((station) => station.lineCount);
   const rentNorm = perBeds.length ? minMax(perBeds, true) : null;
   const safetyNorm = minMax(crimeRates, true);
-  const greenNorm = green.length ? minMax(green, false) : null;
-  const transitNorm = minMax(connectivity, false);
-  const wellbeingNorms = buildNorms(areas);
+  const greenNorm = rawNorm(stations.map((station) => greenById.get(station.id)?.raw));
+  const transitNorm = rawNorm(stations.map((station) => zone1ById.get(station.id)?.raw));
+  const characterNorm = rawNorm(stations.map((station) => characterById.get(station.id)?.raw));
 
   const scored = stations.map((station) => {
     const area = areaById.get(station.boroughId);
@@ -459,7 +431,9 @@ export function scoreStations(
     );
     if (thinSample) exclusionReasons.unshift(thinSample);
     const proximity = proximityRaw(poiJourneys, pois);
-    const wellbeing = wellbeingNorms ? wellbeingRaw(area, wellbeingNorms) : null;
+    const green = greenById.get(station.id) ?? null;
+    const zone1 = zone1ById.get(station.id) ?? null;
+    const character = characterById.get(station.id) ?? null;
     const factors: FactorScore[] = [
       { id: "proximity", raw: proximity, normalised: proximity, weight: weights.proximity },
       {
@@ -468,7 +442,13 @@ export function scoreStations(
         normalised: rentPerBed != null && rentNorm ? rentNorm(rentPerBed) : null,
         weight: weights.affordability,
       },
-      { id: "wellbeing", raw: wellbeing, normalised: wellbeing, weight: weights.wellbeing },
+      {
+        id: "wellbeing",
+        raw: character?.raw ?? null,
+        normalised:
+          character?.raw != null && characterNorm ? characterNorm(character.raw) : null,
+        weight: weights.wellbeing,
+      },
       {
         id: "safety",
         raw: station.crime.ratePer1000,
@@ -477,14 +457,14 @@ export function scoreStations(
       },
       {
         id: "green",
-        raw: area.greenCoverPct,
-        normalised: greenNorm ? greenNorm(area.greenCoverPct) : null,
+        raw: green?.raw ?? null,
+        normalised: green?.raw != null && greenNorm ? greenNorm(green.raw) : null,
         weight: weights.green,
       },
       {
         id: "transit",
-        raw: station.lineCount,
-        normalised: transitNorm(station.lineCount),
+        raw: zone1?.raw ?? null,
+        normalised: zone1?.raw != null && transitNorm ? transitNorm(zone1.raw) : null,
         weight: weights.transit,
       },
       {
@@ -513,6 +493,9 @@ export function scoreStations(
       rentConfidence: rent?.confidence ?? null,
       rentLabel: rent?.label ?? "Rent is not published for this station.",
       grocery,
+      green,
+      zone1,
+      character,
     };
   });
 

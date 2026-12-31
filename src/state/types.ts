@@ -69,11 +69,24 @@ export const FACTOR_ORDER: FactorId[] = [
 export const FACTOR_LABELS: Record<FactorId, string> = {
   proximity: "Commute",
   affordability: "Rent £/bed",
-  wellbeing: "Wellbeing",
+  wellbeing: "Character & scenery",
   safety: "Safety",
   green: "Green cover",
-  transit: "Public transport",
+  transit: "Zone 1 access",
   grocery: "Groceries",
+};
+
+export const FACTOR_TOOLTIPS: Record<FactorId, string> = {
+  proximity: "Commute uses the fastest allowed time to each pin.",
+  affordability: "Rent uses the typical rent per bed from known listings.",
+  wellbeing:
+    "Character and scenery combines listed-building density, conservation-area cover, and predicted scenicness of the station zone.",
+  safety: "Safety uses the local crime rate. A lower rate scores higher.",
+  green:
+    "Green cover uses half the green share of the zone and half the walk to the nearest sizeable public park.",
+  transit:
+    "Zone 1 access uses the average transit time to Zone 1 stations and the share of those stations within 30 minutes.",
+  grocery: "Groceries uses the walk to nearby stores.",
 };
 
 export const HOME_LABELS: Record<HomeSize, string> = {

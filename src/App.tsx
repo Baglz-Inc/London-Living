@@ -3,11 +3,15 @@ import type { GroceryBundle } from "./city/grocerySchema";
 import type { BusGraph, EdgeShapes, LineShapes } from "./city/routeSchema";
 import type {
   BoroughGeometry,
+  CharacterRecord,
   CityBundle,
+  GreenAccessRecord,
   HomeSize,
   PlaceRecord,
+  ScoreMetricBundle,
   StationsBundle,
   TransitGraph,
+  Zone1AccessRecord,
 } from "./city/schema";
 import LimitInput from "./components/LimitInput";
 import MapErrorBoundary from "./components/MapErrorBoundary";
@@ -53,6 +57,7 @@ import type { ZoneCollection } from "./scoring/zones";
 import { PRESETS, resolvePresetPois } from "./state/presets";
 import {
   FACTOR_LABELS,
+  FACTOR_TOOLTIPS,
   HOME_LABELS,
   type AppState,
   type Poi,
@@ -82,6 +87,9 @@ export default function App() {
   const [lineShapes, setLineShapes] = useState<LineShapes | null>(null);
   const [edgeShapes, setEdgeShapes] = useState<EdgeShapes | null>(null);
   const [busGraph, setBusGraph] = useState<BusGraph | null>(null);
+  const [greenAccess, setGreenAccess] = useState<ScoreMetricBundle<GreenAccessRecord> | null>(null);
+  const [zone1Access, setZone1Access] = useState<ScoreMetricBundle<Zone1AccessRecord> | null>(null);
+  const [character, setCharacter] = useState<ScoreMetricBundle<CharacterRecord> | null>(null);
   const [streetRoutes, setStreetRoutes] = useState<Record<string, StreetRoute>>({});
   const [detailTab, setDetailTab] = useState<"routes" | "groceries" | "score" | "rent">(
     "routes",
@@ -180,8 +188,20 @@ export default function App() {
       fetch("/data/london/bus-graph.json").then((response) =>
         response.ok ? (response.json() as Promise<BusGraph>) : null,
       ),
+      fetch("/data/london/green-access.json").then((response) => {
+        if (!response.ok) throw new Error("The green cover file did not load.");
+        return response.json() as Promise<ScoreMetricBundle<GreenAccessRecord>>;
+      }),
+      fetch("/data/london/zone1-access.json").then((response) => {
+        if (!response.ok) throw new Error("The Zone 1 access file did not load.");
+        return response.json() as Promise<ScoreMetricBundle<Zone1AccessRecord>>;
+      }),
+      fetch("/data/london/character.json").then((response) => {
+        if (!response.ok) throw new Error("The character and scenery file did not load.");
+        return response.json() as Promise<ScoreMetricBundle<CharacterRecord>>;
+      }),
     ])
-      .then(([nextCity, nextGeometry, nextZones, nextStations, nextGraph, nextGroceries, nextShapes, nextEdgeShapes, nextBuses]) => {
+      .then(([nextCity, nextGeometry, nextZones, nextStations, nextGraph, nextGroceries, nextShapes, nextEdgeShapes, nextBuses, nextGreen, nextZone1, nextCharacter]) => {
         setCity(nextCity);
         setGeometry(nextGeometry);
         setZones(nextZones);
@@ -191,6 +211,9 @@ export default function App() {
         setLineShapes(nextShapes);
         setEdgeShapes(nextEdgeShapes);
         setBusGraph(nextBuses);
+        setGreenAccess(nextGreen);
+        setZone1Access(nextZone1);
+        setCharacter(nextCharacter);
         setState(readState(nextCity, nextStations.stations));
       })
       .catch((err: Error) => setError(err.message));
@@ -273,7 +296,7 @@ export default function App() {
   }, [stationsBundle, state?.strictRent]);
 
   const stationBase = useMemo(() => {
-    if (!city || !state || !stationsBundle || !graph || !graphData || !weights) {
+    if (!city || !state || !stationsBundle || !graph || !graphData || !weights || !greenAccess || !zone1Access || !character) {
       return [];
     }
     return scoreStations(
@@ -292,8 +315,11 @@ export default function App() {
       { largeWalkMin: null, lateWalkMin: null },
       poiSearches,
       Boolean(state.strictRent),
+      new Map(Object.entries(greenAccess.stations)),
+      new Map(Object.entries(zone1Access.stations)),
+      new Map(Object.entries(character.stations)),
     );
-  }, [city, stationsBundle, scoredStations, graph, graphData, weights, groceryById, poiTravelKey, enabledPoiKey, state?.flatSize, state?.strictRent, scoredPois, poiSearches]);
+  }, [city, stationsBundle, scoredStations, graph, graphData, weights, groceryById, poiTravelKey, enabledPoiKey, state?.flatSize, state?.strictRent, scoredPois, poiSearches, greenAccess, zone1Access, character]);
 
   const stationScores = useMemo(() => {
     if (!state) return [];
@@ -320,7 +346,7 @@ export default function App() {
   ]);
 
   const boroughBase = useMemo(() => {
-    if (!city || !geometry || !state || !graph || !weights) {
+    if (!city || !geometry || !state || !graph || !weights || !greenAccess || !zone1Access || !character) {
       return [];
     }
     return scoreAreas(
@@ -337,8 +363,11 @@ export default function App() {
       groceryById,
       { largeWalkMin: null, lateWalkMin: null },
       poiSearches,
+      new Map(Object.entries(greenAccess.boroughs)),
+      new Map(Object.entries(zone1Access.boroughs)),
+      new Map(Object.entries(character.boroughs)),
     );
-  }, [city, geometry, graph, weights, groceryById, poiTravelKey, enabledPoiKey, state?.flatSize, scoredPois, poiSearches]);
+  }, [city, geometry, graph, weights, groceryById, poiTravelKey, enabledPoiKey, state?.flatSize, scoredPois, poiSearches, greenAccess, zone1Access, character]);
 
   const scores = useMemo(() => {
     if (!state) return [];
@@ -1095,7 +1124,7 @@ export default function App() {
             <h1>Where should I live?</h1>
             <p className="lede">
               Score London station hubs and boroughs from commute, rent per bed, groceries,
-              safety, wellbeing, green cover, and transport. The site uses local public data only.
+              safety, character and scenery, green cover, and Zone 1 access. The site uses local public data only.
             </p>
           </div>
         </div>
@@ -1673,7 +1702,7 @@ export default function App() {
                 >
                   <span className="priority-rank">{index + 1}</span>
                   <div>
-                    <strong>{FACTOR_LABELS[factorId]}</strong>
+                    <strong title={FACTOR_TOOLTIPS[factorId]}>{FACTOR_LABELS[factorId]}</strong>
                     <div className="weight-note">
                       {off ? "Off" : `${rocPercent(activeCount, activeIndex)}%`}
                     </div>
@@ -2237,6 +2266,9 @@ export default function App() {
               lists. Proximity uses the fastest allowed mode and a decay of 1 / (1 + minutes / 20).
               Walking uses 4.8 km/h. Cycling uses 15.5 km/h. Both multiply straight-line distance
               by 1.25. Transit uses the bundled station graph.
+              Green cover uses the green share of the station zone and the walk to the nearest sizeable public park.
+              Zone 1 access uses the average transit time to Zone 1 stations and the share of those stations within 30 minutes.
+              Character and scenery combines listed-building density, conservation-area cover, and predicted scenicness.
               The Topology tab adds the fastest transit path from each station to each pin.
               It weights each trip by the pin priority. It can also weight each trip by the station score.
             </p>

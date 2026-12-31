@@ -64,14 +64,6 @@ SOURCES = {
         "licence": "Open Government Licence v3.0",
         "notes": "Ad-hoc ONS tables from Valuation Office Agency rent officer data. The app uses the published median monthly rent. A missing median stays empty.",
     },
-    "wellbeing": {
-        "id": "ons-wellbeing-la-2022-23",
-        "title": "ONS Personal well-being estimates by local authority",
-        "vintage": "April 2022 to March 2023",
-        "url": "https://static.ons.gov.uk/datasets/wellbeing-local-authority-time-series-v4.csv",
-        "licence": "Open Government Licence v3.0",
-        "notes": "Mean scores for happiness, life satisfaction, worthwhile, and anxiety. ONS paused later local-authority releases because of Annual Population Survey sample issues. ONS advises caution when comparing local authorities. ONS suppresses City of London estimates with marker [u] because the sample is too small. The app leaves those values empty.",
-    },
     "crime_mps": {
         "id": "mps-borough-crime-2025-12-2026-11",
         "title": "MPS Recorded Crime: Geographic Breakdown, borough level",
@@ -299,35 +291,6 @@ def load_rent() -> dict:
     if len(by_borough) != 33:
         raise RuntimeError(f"Expected rent for 33 boroughs, got {len(by_borough)}")
     return by_borough
-
-
-def load_wellbeing() -> dict:
-    path = fetch(SOURCES["wellbeing"]["url"], CACHE / "wellbeing.csv")
-    wanted = {
-        "Happiness": "happiness",
-        "Life satisfaction": "lifeSatisfaction",
-        "Worthwhile": "worthwhile",
-        "Anxiety": "anxiety",
-    }
-    out: dict[str, dict] = defaultdict(dict)
-    with path.open(newline="", encoding="utf-8") as handle:
-        reader = csv.DictReader(handle)
-        for row in reader:
-            code = row["administrative-geography"]
-            if not code.startswith("E09"):
-                continue
-            if row["Time"] != "2022-23" or row["Estimate"] != "Average (mean)":
-                continue
-            key = wanted.get(row["MeasureOfWellbeing"])
-            if not key:
-                continue
-            out[code][key] = parse_number(row["v4_3"])
-            out[code]["year"] = "2022-23"
-            if row["Data marking"]:
-                out[code]["marking"] = row["Data marking"]
-    if len(out) != 33:
-        raise RuntimeError(f"Expected wellbeing for 33 boroughs, got {len(out)}")
-    return out
 
 
 def load_population() -> dict:
@@ -624,8 +587,6 @@ def main() -> None:
     wards = load_wards()
     log("Download rent")
     rent = load_rent()
-    log("Download wellbeing")
-    wellbeing = load_wellbeing()
     log("Download population")
     population = load_population()
     log("Download MPS crime")
@@ -668,15 +629,11 @@ def main() -> None:
         rent_row = rent.get(name)
         if not rent_row:
             raise RuntimeError(f"No rent row for {name}")
-        well = wellbeing.get(code)
-        if not well:
-            raise RuntimeError(f"No wellbeing row for {name}")
         records.append(
             {
                 **area,
                 "population": pop,
                 "rent": rent_row,
-                "wellbeing": well,
                 "crime": {
                     "offences": offences,
                     "ratePer1000": rate,
