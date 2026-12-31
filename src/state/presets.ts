@@ -25,11 +25,11 @@ export const PRESETS: Preset[] = [
     factorOrder: [
       "affordability",
       "proximity",
+      "wellbeing",
       "safety",
+      "transit",
       "grocery",
       "green",
-      "transit",
-      "wellbeing",
     ],
     factorOff: [],
     flatSize: "threeBed",

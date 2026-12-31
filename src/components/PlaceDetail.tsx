@@ -30,23 +30,19 @@ import {
   type RentViewSize,
 } from "../scoring/rentListings";
 import type { AreaScore } from "../scoring/score";
-import {
-  barPosition,
-  betterThanPercent,
-  factorValues,
-  medianOf,
-} from "../scoring/scoreCompare";
+import ScorePanel from "./ScorePanel";
 import { type StreetRoute } from "../scoring/streetRoute";
-import { displayedMinutes, visibleModes } from "../scoring/visibleModes";
 import {
-  BEDROOM_RULES,
-  FACTOR_LABELS,
-  FACTOR_TOOLTIPS,
-  HOME_LABELS,
-  type Poi,
-} from "../state/types";
+  gradeRank,
+  readableBuildingName,
+  walkDistanceLabel,
+  type CultureBuilding,
+} from "../scoring/culture";
+import { displayedMinutes, visibleModes } from "../scoring/visibleModes";
+import { BEDROOM_RULES, HOME_LABELS, type Poi } from "../state/types";
 
-type DetailTab = "routes" | "groceries" | "score" | "rent";
+type DetailTab = "routes" | "groceries" | "score" | "culture" | "rent";
+type CultureSortKey = "name" | "grade" | "walk";
 type StoreSort = "walk" | "close" | "name" | "size";
 type RentSortKey = "beds" | "perBed" | "total" | "listed" | "source" | "distance";
 
@@ -70,47 +66,6 @@ function rentRangeLabel(row: AreaScore): string {
     return `${money(row.rentPerBedLow)}–${money(row.rentPerBedHigh)}/bed`;
   }
   return `${money(row.rentPerBed)}/bed`;
-}
-
-function factorRawLabel(row: AreaScore, factorId: FactorId): string {
-  const factor = row.factors.find((item) => item.id === factorId);
-  if (!factor || factor.raw == null) return "Not published";
-  if (factorId === "affordability") return `${money(factor.raw)} per bed`;
-  if (factorId === "safety") return `${factor.raw.toFixed(1)} offences per 1,000`;
-  if (factorId === "green") {
-    const green = row.green;
-    if (!green || green.greenSharePct == null) return "Not published";
-    const park =
-      green.parkName && green.parkWalkMin != null
-        ? `${green.parkName}, ${Math.round(green.parkWalkMin)} min walk`
-        : "no park walk";
-    return `${green.greenSharePct.toFixed(1)}% green · ${park}`;
-  }
-  if (factorId === "grocery") return `${factor.raw.toFixed(1)} / 100`;
-  if (factorId === "proximity") return `${factor.raw.toFixed(2)} commute score`;
-  if (factorId === "wellbeing") {
-    const character = row.character;
-    if (!character) return "Not published";
-    const listed =
-      character.listedWeighted == null
-        ? "listed buildings not published"
-        : `${character.listedWeighted} weighted listed buildings (${character.listedGradeI ?? 0} Grade I, ${character.listedGradeIIStar ?? 0} Grade II*)`;
-    const conservation =
-      character.conservationPct == null
-        ? "conservation not published"
-        : `${character.conservationPct.toFixed(0)}% in ${character.conservationName ?? "a conservation area"}`;
-    const scenic =
-      character.scenicScore == null
-        ? "scenic score not published"
-        : `scenic ${character.scenicScore.toFixed(2)}`;
-    return `${listed} · ${conservation} · ${scenic}`;
-  }
-  if (factorId === "transit") {
-    const zone1 = row.zone1;
-    if (!zone1 || zone1.meanMinutes == null || zone1.reachable30 == null) return "Not published";
-    return `Avg ${Math.round(zone1.meanMinutes)} min to Zone 1 · ${Math.round(zone1.reachable30)} of ${zone1.zone1Count} Zone 1 stations within 30 min`;
-  }
-  return String(factor.raw);
 }
 
 export default function PlaceDetail({
@@ -138,6 +93,14 @@ export default function PlaceDetail({
   onRentView,
   onSelectRentMarker,
   onHoverRentMarker,
+  cultureReady,
+  cultureBuildings,
+  selectedCultureId,
+  hoverCultureId,
+  onSelectCulture,
+  onHoverCulture,
+  scenicMin,
+  scenicMax,
   compareIds,
   tab,
   selectedStoreId,
@@ -180,6 +143,14 @@ export default function PlaceDetail({
   onRentView: (view: RentViewSize) => void;
   onSelectRentMarker: (id: string | null) => void;
   onHoverRentMarker: (id: string | null) => void;
+  cultureReady: boolean;
+  cultureBuildings: CultureBuilding[];
+  selectedCultureId: number | null;
+  hoverCultureId: number | null;
+  onSelectCulture: (entry: number | null) => void;
+  onHoverCulture: (entry: number | null) => void;
+  scenicMin: number;
+  scenicMax: number;
   compareIds: string[];
   tab: DetailTab;
   selectedStoreId: string | null;
@@ -263,7 +234,6 @@ export default function PlaceDetail({
     .map((station) => scores.find((item) => item.id === station.id))
     .filter((item): item is AreaScore => item != null)
     .sort((a, b) => b.score - a.score);
-  const shortlist = viewRows.filter((item) => !item.excluded);
   const journeys =
     routePoiId === "all"
       ? row.poiJourneys
@@ -341,6 +311,7 @@ export default function PlaceDetail({
             ["routes", "Routes"],
             ["groceries", "Groceries"],
             ["score", "Score"],
+            ["culture", "Culture"],
             ["rent", "Rent & data"],
           ] as Array<[DetailTab, string]>
         ).map(([id, label]) => (
@@ -561,72 +532,28 @@ export default function PlaceDetail({
       )}
 
       {tab === "score" && (
-        <section>
-          <h3>Why this score</h3>
-          <p>
-            Score <strong>{row.excluded ? "Excluded" : row.score.toFixed(1)}</strong>
-            {rank != null ? ` · rank ${rank} of ${openCount}` : ""}
-          </p>
-          <p className="muted">Right means better. Each bar runs from the weakest London value to the strongest.</p>
-          {row.factors.map((factor) => {
-            const london = factorValues(viewRows, factor.id);
-            const cut = factorValues(shortlist, factor.id);
-            const londonMedian = medianOf(london);
-            const cutMedian = medianOf(cut);
-            const londonBetter =
-              factor.raw == null ? null : betterThanPercent(factor.raw, london, factor.id);
-            const cutBetter =
-              factor.raw == null ? null : betterThanPercent(factor.raw, cut, factor.id);
-            return (
-              <div className="score-compare" key={factor.id}>
-                <div className="score-compare-head">
-                  <strong title={FACTOR_TOOLTIPS[factor.id]}>{FACTOR_LABELS[factor.id]}</strong>
-                  <span>{factorRawLabel(row, factor.id)}</span>
-                </div>
-                {factor.raw == null ? (
-                  <p className="muted">This factor has no published value.</p>
-                ) : (
-                  <>
-                    <CompareBar
-                      label="London"
-                      position={barPosition(factor.raw, london, factor.id)}
-                      tick={
-                        londonMedian == null ? null : barPosition(londonMedian, london, factor.id)
-                      }
-                    />
-                    <CompareBar
-                      label="Shortlist"
-                      position={barPosition(factor.raw, cut.length ? cut : london, factor.id)}
-                      tick={
-                        cutMedian == null
-                          ? null
-                          : barPosition(cutMedian, cut.length ? cut : london, factor.id)
-                      }
-                    />
-                    <p className="muted">
-                      Better than {londonBetter ?? "—"}% of London
-                      {cutBetter == null ? "" : ` / ${cutBetter}% of shortlist`}.
-                    </p>
-                  </>
-                )}
-              </div>
-            );
-          })}
-          <details className="score-footnote">
-            <summary>How the total is calculated</summary>
-            <p className="muted">
-              The total is a weighted mean of the factor scores. The priority list sets the
-              weights. A factor that is off has weight 0.
-            </p>
-            <ul>
-              {row.factors.map((factor) => (
-                <li key={factor.id}>
-                  {FACTOR_LABELS[factor.id]} · weight {weights[factor.id]}%
-                </li>
-              ))}
-            </ul>
-          </details>
-        </section>
+        <ScorePanel
+          row={row}
+          viewRows={viewRows}
+          rank={rank}
+          openCount={openCount}
+          pois={pois}
+          weights={weights}
+        />
+      )}
+
+      {tab === "culture" && (
+        <CulturePanel
+          row={row}
+          ready={cultureReady}
+          buildings={cultureBuildings}
+          selectedId={selectedCultureId}
+          hoverId={hoverCultureId}
+          scenicMin={scenicMin}
+          scenicMax={scenicMax}
+          onSelect={onSelectCulture}
+          onHover={onHoverCulture}
+        />
       )}
 
       {tab === "rent" && (
@@ -880,23 +807,138 @@ export default function PlaceDetail({
   );
 }
 
-function CompareBar({
-  label,
-  position,
-  tick,
+function CulturePanel({
+  row,
+  ready,
+  buildings,
+  selectedId,
+  hoverId,
+  scenicMin,
+  scenicMax,
+  onSelect,
+  onHover,
 }: {
-  label: string;
-  position: number;
-  tick: number | null;
+  row: AreaScore;
+  ready: boolean;
+  buildings: CultureBuilding[];
+  selectedId: number | null;
+  hoverId: number | null;
+  scenicMin: number;
+  scenicMax: number;
+  onSelect: (entry: number | null) => void;
+  onHover: (entry: number | null) => void;
 }) {
+  const [sort, setSort] = useState<{ key: CultureSortKey; dir: 1 | -1 }>({
+    key: "grade",
+    dir: 1,
+  });
+  const counts = {
+    I: buildings.filter((item) => item.grade === "I").length,
+    "II*": buildings.filter((item) => item.grade === "II*").length,
+    II: buildings.filter((item) => item.grade === "II").length,
+  };
+  const maxCount = Math.max(1, counts.I, counts["II*"], counts.II);
+  const conservation = row.character?.conservationPct ?? null;
+  const scenic = row.character?.scenicScore ?? null;
+  const scenicSpan = scenicMax - scenicMin;
+  const scenicPos =
+    scenic == null || scenicSpan <= 0 ? 0 : Math.max(0, Math.min(100, ((scenic - scenicMin) / scenicSpan) * 100));
+  const sorted = buildings.slice().sort((left, right) => {
+    let cmp = 0;
+    if (sort.key === "name") cmp = left.name.localeCompare(right.name);
+    if (sort.key === "grade") cmp = gradeRank(left.grade) - gradeRank(right.grade);
+    if (sort.key === "walk") cmp = left.walkM - right.walkM;
+    if (cmp === 0) cmp = left.walkM - right.walkM;
+    return cmp * sort.dir;
+  });
+
   return (
-    <div className="compare-bar">
-      <span>{label}</span>
-      <div className="compare-track" aria-hidden="true">
-        <i className="compare-fill" style={{ width: `${position}%` }} />
-        <b className="compare-thumb" style={{ left: `${position}%` }} />
-        {tick != null ? <em className="compare-tick" style={{ left: `${tick}%` }} /> : null}
+    <section>
+      <h3>Culture</h3>
+      {!ready ? <p className="muted">Loading listed buildings.</p> : null}
+      <div className="culture-summary">
+        {(
+          [
+            ["I", counts.I, "grade-i"],
+            ["II*", counts["II*"], "grade-iis"],
+            ["II", counts.II, "grade-ii"],
+          ] as Array<[string, number, string]>
+        ).map(([grade, count, tone]) => (
+          <div key={grade} className="culture-bar-row">
+            <span>Grade {grade}</span>
+            <i className={`culture-bar ${tone}`} style={{ width: `${(count / maxCount) * 100}%` }} />
+            <strong>{ready ? count : "…"}</strong>
+          </div>
+        ))}
+        <div className="culture-bar-row">
+          <span>Conservation</span>
+          <i className="culture-bar conservation" style={{ width: `${conservation ?? 0}%` }} />
+          <strong>{conservation == null ? "—" : `${conservation.toFixed(0)}%`}</strong>
+        </div>
+        <div className="culture-bar-row">
+          <span>Scenic</span>
+          <i className="culture-bar scenic" style={{ width: `${scenicPos}%` }} />
+          <strong>{scenic == null ? "—" : scenic.toFixed(2)}</strong>
+        </div>
+        <p className="muted culture-range">
+          Scenic range in London: {scenicMin.toFixed(2)} to {scenicMax.toFixed(2)}.
+        </p>
       </div>
-    </div>
+      {ready && buildings.length === 0 ? (
+        <p className="muted">No listed buildings inside this {row.station ? "zone" : "borough"}.</p>
+      ) : null}
+      {sorted.length ? (
+        <div className="rent-table-wrap culture-table-wrap">
+          <table className="rent-table culture-table">
+            <thead>
+              <tr>
+                {(
+                  [
+                    ["name", "Name"],
+                    ["grade", "Grade"],
+                    ["walk", row.station ? "Walk" : "From centre"],
+                  ] as Array<[CultureSortKey, string]>
+                ).map(([key, label]) => (
+                  <th key={key}>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSort((current) =>
+                          current.key === key
+                            ? { key, dir: current.dir === 1 ? -1 : 1 }
+                            : { key, dir: 1 },
+                        )
+                      }
+                    >
+                      {label}
+                      {sort.key === key ? (sort.dir === 1 ? " ↑" : " ↓") : ""}
+                    </button>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {sorted.map((building) => {
+                const active = building.entry === selectedId || building.entry === hoverId;
+                return (
+                  <tr
+                    key={building.entry}
+                    className={active ? "active" : ""}
+                    onMouseEnter={() => onHover(building.entry)}
+                    onMouseLeave={() => onHover(null)}
+                    onClick={() => onSelect(building.entry)}
+                  >
+                    <td>{readableBuildingName(building.name)}</td>
+                    <td>{building.grade}</td>
+                    <td>{walkDistanceLabel(building.walkM)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </section>
   );
 }
+

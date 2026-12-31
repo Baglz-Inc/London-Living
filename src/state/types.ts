@@ -57,14 +57,26 @@ export interface AppState {
 }
 
 export const FACTOR_ORDER: FactorId[] = [
-  "proximity",
   "affordability",
-  "grocery",
+  "proximity",
+  "wellbeing",
   "safety",
   "transit",
-  "wellbeing",
+  "grocery",
   "green",
 ];
+
+export const PREVIOUS_DEFAULT_FACTOR_ORDER: FactorId[] = [
+  "affordability",
+  "proximity",
+  "safety",
+  "grocery",
+  "green",
+  "transit",
+  "wellbeing",
+];
+
+export const STATE_VERSION = "17";
 
 export const FACTOR_LABELS: Record<FactorId, string> = {
   proximity: "Commute",

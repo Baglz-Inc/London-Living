@@ -44,6 +44,10 @@ import {
   type RentSourceInfo,
   type RentViewSize,
 } from "./scoring/rentListings";
+import {
+  decodeCulturePlace,
+  type CultureBundle,
+} from "./scoring/culture";
 import { derivedFactorWeights, moveItem, rocPercent } from "./scoring/priority";
 import { applyScoreLimits, scoreAreas, scoreStations, type AreaScore } from "./scoring/score";
 import {
@@ -91,9 +95,13 @@ export default function App() {
   const [zone1Access, setZone1Access] = useState<ScoreMetricBundle<Zone1AccessRecord> | null>(null);
   const [character, setCharacter] = useState<ScoreMetricBundle<CharacterRecord> | null>(null);
   const [streetRoutes, setStreetRoutes] = useState<Record<string, StreetRoute>>({});
-  const [detailTab, setDetailTab] = useState<"routes" | "groceries" | "score" | "rent">(
+  const [detailTab, setDetailTab] = useState<"routes" | "groceries" | "score" | "culture" | "rent">(
     "routes",
   );
+  const [cultureBundle, setCultureBundle] = useState<CultureBundle | null>(null);
+  const [cultureError, setCultureError] = useState<string | null>(null);
+  const [selectedCultureId, setSelectedCultureId] = useState<number | null>(null);
+  const [hoverCultureId, setHoverCultureId] = useState<number | null>(null);
   const [rentListings, setRentListings] = useState<RentListing[] | null>(null);
   const [rentRadiusKm, setRentRadiusKm] = useState(0.8);
   const [rentListingError, setRentListingError] = useState<string | null>(null);
@@ -397,14 +405,38 @@ export default function App() {
   const selected = scores.find((row) => row.id === state?.selectedId) ?? null;
   const groceryOverlay = Boolean(selected && detailTab === "groceries");
   const rentOverlay = Boolean(selected?.station && detailTab === "rent");
+  const cultureOverlay = Boolean(selected && detailTab === "culture");
 
   useEffect(() => {
     setSelectedStoreId(null);
     setHoverStoreId(null);
     setSelectedRentMarkerId(null);
     setHoverRentMarkerId(null);
+    setSelectedCultureId(null);
+    setHoverCultureId(null);
     if (state?.flatSize) setRentView(state.flatSize);
   }, [state?.selectedId, state?.flatSize]);
+
+  useEffect(() => {
+    if (detailTab !== "culture" || cultureBundle || cultureError) return;
+    let cancelled = false;
+    fetch("/data/london/culture.json")
+      .then((response) => {
+        if (!response.ok) throw new Error("The culture file did not load.");
+        return response.json() as Promise<CultureBundle>;
+      })
+      .then((bundle) => {
+        if (!cancelled) setCultureBundle(bundle);
+      })
+      .catch((reason: unknown) => {
+        if (!cancelled) {
+          setCultureError(reason instanceof Error ? reason.message : "The culture file did not load.");
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [cultureBundle, cultureError, detailTab]);
 
   useEffect(() => {
     if (state?.flatSize) setPostcodeSize(state.flatSize);
@@ -508,6 +540,45 @@ export default function App() {
     if (!rentOverlay || !selected?.station || state?.strictRent) return null;
     return radiusPolygon(selected.station.lon, selected.station.lat, rentRadiusKm);
   }, [rentOverlay, rentRadiusKm, selected, state?.strictRent]);
+
+  const culturePlace = useMemo(() => {
+    if (!selected || !cultureBundle) return { buildings: [], areas: [] };
+    const row = selected.station
+      ? cultureBundle.stations[selected.station.id]
+      : cultureBundle.boroughs[selected.area.id];
+    return decodeCulturePlace(row, cultureBundle.catalog);
+  }, [cultureBundle, selected]);
+
+  const cultureOutline = useMemo<GeoJSON.FeatureCollection | null>(() => {
+    if (!cultureOverlay || !selected || !zones || !geometry) return null;
+    if (selected.station) {
+      const feature = zones.features.find((item) => String(item.properties.id) === selected.station?.id);
+      return feature
+        ? ({ type: "FeatureCollection", features: [feature] } as GeoJSON.FeatureCollection)
+        : null;
+    }
+    const feature = geometry.features.find((item) => item.properties.id === selected.area.id);
+    return feature
+      ? ({
+          type: "FeatureCollection",
+          features: [
+            {
+              type: "Feature",
+              properties: { id: feature.properties.id, name: feature.properties.name },
+              geometry: feature.geometry,
+            },
+          ],
+        } as GeoJSON.FeatureCollection)
+      : null;
+  }, [cultureOverlay, geometry, selected, zones]);
+
+  const scenicRange = useMemo(() => {
+    const values = Object.values(character?.stations ?? {})
+      .map((row) => row.scenicScore)
+      .filter((value): value is number => value != null);
+    if (!values.length) return { min: 0, max: 1 };
+    return { min: Math.min(...values), max: Math.max(...values) };
+  }, [character]);
   const compareRows = scores.filter((row) => state?.compareIds.includes(row.id));
 
   const focusSignature = state
@@ -1184,8 +1255,20 @@ export default function App() {
               hoverRentMarkerId={hoverRentMarkerId}
               selectedRentMarkerId={selectedRentMarkerId}
               rentRadius={stationRentRadius}
+              cultureLegend={cultureOverlay}
+              cultureBuildings={cultureOverlay ? culturePlace.buildings : []}
+              cultureAreas={cultureOverlay ? culturePlace.areas : []}
+              cultureOutline={cultureOutline}
+              selectedCultureId={selectedCultureId}
+              hoverCultureId={hoverCultureId}
               overlayFitKey={
-                groceryOverlay ? `grocery:${selected?.id ?? ""}` : rentOverlay ? `rent:${selected?.id ?? ""}:${rentView}:${state.strictRent ? "strict" : "open"}` : ""
+                groceryOverlay
+                  ? `grocery:${selected?.id ?? ""}`
+                  : rentOverlay
+                    ? `rent:${selected?.id ?? ""}:${rentView}:${state.strictRent ? "strict" : "open"}`
+                    : cultureOverlay
+                      ? `culture:${selected?.id ?? ""}:${cultureBundle ? "1" : "0"}`
+                      : ""
               }
               selectedStoreId={selectedStoreId}
               hoverStoreId={hoverStoreId}
@@ -1196,6 +1279,8 @@ export default function App() {
               onHoverStore={setHoverStoreId}
               onSelectRentMarker={setSelectedRentMarkerId}
               onHoverRentMarker={setHoverRentMarkerId}
+              onSelectCulture={setSelectedCultureId}
+              onHoverCulture={setHoverCultureId}
               dimension={state.dimension}
               focusMode={focusMode}
               focusNonce={focusNonce}
@@ -1396,6 +1481,14 @@ export default function App() {
               }}
               onSelectRentMarker={setSelectedRentMarkerId}
               onHoverRentMarker={setHoverRentMarkerId}
+              cultureReady={Boolean(cultureBundle) || Boolean(cultureError)}
+              cultureBuildings={culturePlace.buildings}
+              selectedCultureId={selectedCultureId}
+              hoverCultureId={hoverCultureId}
+              onSelectCulture={setSelectedCultureId}
+              onHoverCulture={setHoverCultureId}
+              scenicMin={scenicRange.min}
+              scenicMax={scenicRange.max}
               selectedStoreId={selectedStoreId}
               hoverStoreId={hoverStoreId}
               onSelectStore={setSelectedStoreId}

@@ -62,11 +62,12 @@ npm run preview
   - Hockey at Alexandra Palace, maximum 60 minutes, public transport and walking on, cycling off.
   - Paddington, maximum 30 minutes, all three modes on.
   - Climbing at Westway Climbing Centre, 1 Crowthorne Road, W10 6RP, latitude 51.515408, longitude -0.220747, maximum 60 minutes, all three modes on. The Climbing pin keeps these coordinates. The app does not snap it to a station.
-- Liam's setup uses this factor order: rent per bed, commute, safety, groceries, green cover, Zone 1 access, Character & scenery. No factor is off.
+- Liam's setup uses this factor order: Rent £/bed, Commute, Character & scenery, Safety, Zone 1 access, Groceries, Green cover. No factor is off. The rank-order centroid weights are 37, 22.8, 15.6, 10.9, 7.3, 4.4, and 2.
 - Liam's setup uses the 3-bed shared household and a maximum rent of £1,500 per bed. The grocery walk limits stay empty.
 - The Rent tab uses short labels: Home size, Max per bed, Big supermarket, and Open late. An info mark shows the longer rule.
 - A click on Liam's setup sets the same values as a fresh load.
 - A shared address can override the default values. The app ignores an old `rent` address setting.
+- The address stores a state version. An old address that still uses the previous default factor order loads the new default order. An old address with a custom factor order keeps that custom order.
 - A preset sets its rent caps and grocery limits, or clears them when the preset leaves them empty.
 - The address bar stores the current settings.
 
@@ -119,16 +120,39 @@ Each journey is an itinerary. The header shows the destination, the total time, 
 
 ## Detail panel
 
-The details open in the right sidebar when you click a zone, a station, a borough, or a ranking row. The sidebar replaces the main tabs. The details have four tabs. Routes is the first tab. Back or Esc restores the previous main tab.
+The details open in the right sidebar when you click a zone, a station, a borough, or a ranking row. The sidebar replaces the main tabs. The details have five tabs. Routes is the first tab. Back or Esc restores the previous main tab.
 
 - Routes shows the journeys and the pin chips.
 - Groceries lists stores within 1.2 km. The grocery index still uses stores within 800 m.
 - Score shows the overall score, the rank, and one comparison row for each factor.
+- Culture shows listed buildings and conservation areas for the selected place.
 - Rent & data shows the household rent, the listing evidence, and the other place data.
 
 A borough panel also lists the best stations in that borough.
 
-The Score tab keeps the overall score and the rank at the top. Each factor row shows the raw value and two bars. The London bar marks the London median. The shortlist bar marks the median of the places that pass the current filters. Right means better. A cheaper rent, a lower crime rate, and a stronger commute score sit further right. The row also says what share of London and of the shortlist the place beats. The weights stay in the collapsed note How the total is calculated.
+The Score tab keeps the overall score and the rank at the top. One pill switch chooses the population: All London or Shortlist. Shortlist is the current candidates. Each factor row shows a rank badge. Rank 1 is the best value for that factor in the chosen population. The row also shows the factor weight and the points that the factor adds to the total. Each factor uses real units. The strip does not invert the raw values. A low rent sits on the left. A low crime rate sits on the left. A faint mark shows every place in the population. A stronger mark shows this place. A label marks the better end.
+
+- Rent £/bed shows the price on a pound strip. The cheap end is on the left. A labelled tick marks the London median.
+- Commute shows one minutes strip for each place. A tick marks the place time limit. A time over the limit uses a warning colour.
+- Character & scenery shows three strips: weighted listed buildings per square kilometre, conservation area percent, and scenic rating.
+- Safety shows offences per 1,000. A low rate is better.
+- Zone 1 access shows average minutes to Zone 1, where a low time is better, and the count of Zone 1 stations within 30 minutes, out of 71.
+- Groceries shows a checklist: big store, discounter, late-opening, and the number of distinct chains. The first three items show the walk minutes to the nearest store. The Groceries score stays the same as before.
+- Green cover shows green percent, where a high share is better, and walk minutes to the nearest qualifying park, with the park name.
+
+The weights stay in the collapsed note How the total is calculated. The Add to compare button stays under the tabs.
+
+## Culture
+
+The Culture tab uses Historic England listed-building points and Greater London conservation areas. The build stores the result in `public/data/london/culture.json`. The app loads that file only when you open the Culture tab.
+
+- A station uses the listed buildings whose points lie inside the station zone.
+- A borough uses the listed buildings whose points lie inside the borough boundary.
+- Walk distance is the straight-line distance times 1.25. A station walk starts at the station. A borough walk starts at the borough centroid.
+- The map shows the listed buildings only while the Culture tab is open. Grade I markers are largest. Grade II* markers are medium. Grade II markers are smallest. The three grades use different colours. Dense groups form clusters. A click on a cluster zooms in.
+- A click on a building marker opens a popup. The popup shows the name, the grade, the list entry number, and a link to the Historic England list entry page.
+- The map draws the conservation areas that overlap the zone or the borough as a translucent fill. A hover or a click shows the conservation area name. The map also draws the zone outline or the borough outline.
+- The Culture tab shows count bars for Grade I, Grade II*, and Grade II. It shows a conservation share bar and a scenic score bar against the London scenic range. A table lists the buildings. You can sort the table by name, grade, or walk distance.
 
 ## Grocery index
 
@@ -229,6 +253,7 @@ python3 scripts/fetch-london-data.py
 python3 scripts/build_green_access.py
 python3 scripts/build_zone1_access.py
 python3 scripts/build_character.py
+python3 scripts/build_culture.py
 python3 scripts/build_line_geometry.py
 python3 scripts/build_edge_geometry.py
 python3 scripts/check_edge_geometry.py
@@ -252,6 +277,7 @@ The London files follow a city schema:
 - `public/data/<city>/green-access.json` holds green share and park access.
 - `public/data/<city>/zone1-access.json` holds Zone 1 access.
 - `public/data/<city>/character.json` holds Character & scenery.
+- `public/data/<city>/culture.json` holds listed buildings and conservation areas for the Culture tab.
 
 ## Licence notes
 

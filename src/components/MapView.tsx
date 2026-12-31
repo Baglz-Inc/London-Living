@@ -14,6 +14,13 @@ import { activeScoreRange, formatScore, scoreColour, scoreHeight } from "../scor
 import { todayHours } from "../scoring/grocery";
 import { GROCERY_BRAND_ORDER, brandById, groceryBrand } from "../scoring/groceryBrand";
 import type { RentMarker } from "../scoring/rentListings";
+import {
+  GRADE_COLOUR,
+  listEntryUrl,
+  readableBuildingName,
+  type CultureArea,
+  type CultureBuilding,
+} from "../scoring/culture";
 import { haversineKm } from "../scoring/geo";
 import { buildRims } from "../scoring/rims";
 import type { AreaScore } from "../scoring/score";
@@ -48,6 +55,12 @@ interface MapViewProps {
   hoverRentMarkerId: string | null;
   selectedRentMarkerId: string | null;
   rentRadius: GeoJSON.FeatureCollection | null;
+  cultureLegend: boolean;
+  cultureBuildings: CultureBuilding[];
+  cultureAreas: CultureArea[];
+  cultureOutline: GeoJSON.FeatureCollection | null;
+  selectedCultureId: number | null;
+  hoverCultureId: number | null;
   overlayFitKey: string;
   selectedStoreId: string | null;
   hoverStoreId: string | null;
@@ -80,6 +93,8 @@ interface MapViewProps {
   onHoverStore: (id: string | null) => void;
   onSelectRentMarker: (id: string) => void;
   onHoverRentMarker: (id: string | null) => void;
+  onSelectCulture: (entry: number | null) => void;
+  onHoverCulture: (entry: number | null) => void;
 }
 
 function rentColour(value: number, low: number, high: number): string {
@@ -97,6 +112,14 @@ function rentColour(value: number, low: number, high: number): string {
   const b = stops[index + 1];
   const rgb = a.map((channel, i) => Math.round(channel + (b[i] - channel) * local));
   return `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
 }
 
 function postcodePopup(props: GeoJSON.GeoJsonProperties): string {
@@ -234,6 +257,12 @@ export default function MapView({
   hoverRentMarkerId,
   selectedRentMarkerId,
   rentRadius,
+  cultureLegend,
+  cultureBuildings,
+  cultureAreas,
+  cultureOutline,
+  selectedCultureId,
+  hoverCultureId,
   overlayFitKey,
   selectedStoreId,
   hoverStoreId,
@@ -266,6 +295,8 @@ export default function MapView({
   onHoverStore,
   onSelectRentMarker,
   onHoverRentMarker,
+  onSelectCulture,
+  onHoverCulture,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
@@ -274,6 +305,7 @@ export default function MapView({
   const groceryMarkersRef = useRef<Marker[]>([]);
   const rentMarkersRef = useRef<Marker[]>([]);
   const rentPopupRef = useRef<Popup | null>(null);
+  const culturePopupRef = useRef<Popup | null>(null);
   const [ready, setReady] = useState(false);
   const [zoom, setZoom] = useState(city.city.defaultZoom);
   const [bounds, setBounds] = useState<[number, number, number, number] | null>(null);
@@ -293,14 +325,18 @@ export default function MapView({
     onHoverStore,
     onSelectRentMarker,
     onHoverRentMarker,
+    onSelectCulture,
+    onHoverCulture,
   });
   const flowModeRef = useRef(flowMode);
+  const cultureLegendRef = useRef(cultureLegend);
 
   placingRef.current = placing;
   viewRef.current = view;
   stationsRef.current = stations;
   scoresRef.current = scores;
   flowModeRef.current = flowMode;
+  cultureLegendRef.current = cultureLegend;
   callbacks.current = {
     onSelect,
     onHover,
@@ -313,6 +349,8 @@ export default function MapView({
     onHoverStore,
     onSelectRentMarker,
     onHoverRentMarker,
+    onSelectCulture,
+    onHoverCulture,
   };
 
   const range = useMemo(() => activeScoreRange(scores), [scores]);
@@ -538,6 +576,10 @@ export default function MapView({
       }
       const groceryHits = map.queryRenderedFeatures(event.point, { layers: ["grocery-dots"] });
       if (groceryHits.length) return;
+      const cultureHits = map.queryRenderedFeatures(event.point, {
+        layers: ["culture-points", "culture-clusters", "culture-areas"].filter((id) => map.getLayer(id)),
+      });
+      if (cultureHits.length) return;
       if (flowModeRef.current) {
         const hubHits = map.queryRenderedFeatures(event.point, {
           layers: ["flow-hubs", "flow-hub-glow"],
@@ -557,6 +599,15 @@ export default function MapView({
       map.addSource("stations", { type: "geojson", data: emptyCollection() });
       map.addSource("groceries", { type: "geojson", data: emptyCollection() });
       map.addSource("rent-radius", { type: "geojson", data: emptyCollection() });
+      map.addSource("culture-areas", { type: "geojson", data: emptyCollection() });
+      map.addSource("culture-outline", { type: "geojson", data: emptyCollection() });
+      map.addSource("culture-buildings", {
+        type: "geojson",
+        data: emptyCollection(),
+        cluster: true,
+        clusterRadius: 42,
+        clusterMaxZoom: 15,
+      });
       map.addSource("routes", { type: "geojson", data: emptyCollection() });
       map.addSource("route-changes", { type: "geojson", data: emptyCollection() });
       map.addSource("flow-base", { type: "geojson", data: emptyCollection() });
@@ -801,6 +852,91 @@ export default function MapView({
         },
       });
       map.addLayer({
+        id: "culture-areas",
+        type: "fill",
+        source: "culture-areas",
+        layout: { visibility: "none" },
+        paint: {
+          "fill-color": "#7c3aed",
+          "fill-opacity": 0.22,
+        },
+      });
+      map.addLayer({
+        id: "culture-area-line",
+        type: "line",
+        source: "culture-areas",
+        layout: { visibility: "none" },
+        paint: {
+          "line-color": "#6d28d9",
+          "line-width": 1.2,
+          "line-opacity": 0.8,
+        },
+      });
+      map.addLayer({
+        id: "culture-outline",
+        type: "line",
+        source: "culture-outline",
+        layout: { visibility: "none" },
+        paint: {
+          "line-color": "#163038",
+          "line-width": 2.6,
+        },
+      });
+      map.addLayer({
+        id: "culture-clusters",
+        type: "circle",
+        source: "culture-buildings",
+        filter: ["has", "point_count"],
+        layout: { visibility: "none" },
+        paint: {
+          "circle-color": "#7f1d1d",
+          "circle-radius": ["step", ["get", "point_count"], 14, 12, 18, 40, 22],
+          "circle-stroke-color": "#fff7ed",
+          "circle-stroke-width": 1.5,
+        },
+      });
+      map.addLayer({
+        id: "culture-cluster-count",
+        type: "symbol",
+        source: "culture-buildings",
+        filter: ["has", "point_count"],
+        layout: {
+          visibility: "none",
+          "text-field": ["get", "point_count_abbreviated"],
+          "text-size": 11,
+          "text-font": ["Open Sans Regular"],
+        },
+        paint: { "text-color": "#fff7ed" },
+      });
+      map.addLayer({
+        id: "culture-points",
+        type: "circle",
+        source: "culture-buildings",
+        filter: ["!", ["has", "point_count"]],
+        layout: { visibility: "none" },
+        paint: {
+          "circle-color": [
+            "match",
+            ["get", "grade"],
+            "I",
+            GRADE_COLOUR.I,
+            "II*",
+            GRADE_COLOUR["II*"],
+            GRADE_COLOUR.II,
+          ],
+          "circle-radius": [
+            "case",
+            ["==", ["get", "grade"], "I"],
+            8,
+            ["==", ["get", "grade"], "II*"],
+            6,
+            4.2,
+          ],
+          "circle-stroke-color": "#ffffff",
+          "circle-stroke-width": ["case", ["==", ["get", "grade"], "I"], 1.8, 1.2],
+        },
+      });
+      map.addLayer({
         id: "station-dots",
         type: "circle",
         source: "stations",
@@ -949,6 +1085,17 @@ export default function MapView({
             popupRef.current?.remove();
             return;
           }
+          if (cultureLegendRef.current) {
+            const cultureHits = map.queryRenderedFeatures(event.point, {
+              layers: ["culture-points", "culture-clusters", "culture-areas"].filter((id) =>
+                map.getLayer(id),
+              ),
+            });
+            if (cultureHits.length) {
+              popupRef.current?.remove();
+              return;
+            }
+          }
           const id = pickId(event);
           callbacks.current.onHover(id);
           const row = scoresRef.current.find((item) => item.id === id);
@@ -1077,6 +1224,7 @@ export default function MapView({
       rentMarkersRef.current = [];
       popupRef.current?.remove();
       rentPopupRef.current?.remove();
+      culturePopupRef.current?.remove();
       map.remove();
       mapRef.current = null;
     };
@@ -1092,6 +1240,46 @@ export default function MapView({
     setSource(map, "stations", stationData);
     setSource(map, "groceries", groceryData);
     setSource(map, "rent-radius", rentRadius ?? emptyCollection());
+    setSource(map, "culture-outline", cultureOutline ?? emptyCollection());
+    setSource(map, "culture-areas", {
+      type: "FeatureCollection",
+      features: cultureAreas.map((area, index) => ({
+        type: "Feature",
+        properties: { id: String(index), name: area.name },
+        geometry: area.geometry,
+      })),
+    });
+    setSource(map, "culture-buildings", {
+      type: "FeatureCollection",
+      features: cultureBuildings.map((building) => ({
+        type: "Feature",
+        properties: {
+          entry: building.entry,
+          name: building.name,
+          grade: building.grade,
+        },
+        geometry: { type: "Point", coordinates: [building.lon, building.lat] },
+      })),
+    });
+    const showCulture = cultureLegend;
+    setVisible(map, "culture-areas", showCulture);
+    setVisible(map, "culture-area-line", showCulture);
+    setVisible(map, "culture-outline", showCulture);
+    setVisible(map, "culture-clusters", showCulture);
+    setVisible(map, "culture-cluster-count", showCulture);
+    setVisible(map, "culture-points", showCulture);
+    if (showCulture) {
+      for (const layerId of [
+        "culture-areas",
+        "culture-area-line",
+        "culture-outline",
+        "culture-clusters",
+        "culture-cluster-count",
+        "culture-points",
+      ]) {
+        if (map.getLayer(layerId)) map.moveLayer(layerId);
+      }
+    }
     setSource(map, "routes", routes);
     setSource(map, "route-changes", routeChanges);
     setSource(map, "flow-base", flowBase);
@@ -1245,6 +1433,10 @@ export default function MapView({
     postcodeLabels,
     showPostcodeZones,
     rentRadius,
+    cultureLegend,
+    cultureBuildings,
+    cultureAreas,
+    cultureOutline,
     routes,
     routeChanges,
     flowEdges,
@@ -1399,12 +1591,141 @@ export default function MapView({
 
   useEffect(() => {
     const map = mapRef.current;
+    if (!map || !ready) return;
+    const popup = () => {
+      if (!culturePopupRef.current) {
+        culturePopupRef.current = new Popup({ closeButton: true, maxWidth: "280px", offset: 12 });
+      }
+      return culturePopupRef.current;
+    };
+    const showBuilding = (event: MapLayerMouseEvent) => {
+      const feature = event.features?.[0];
+      const entry = Number(feature?.properties?.entry);
+      if (!Number.isFinite(entry)) return;
+      const grade = String(feature?.properties?.grade ?? "");
+      const name = readableBuildingName(String(feature?.properties?.name ?? "Listed building"));
+      popupRef.current?.remove();
+      popup()
+        .setLngLat(event.lngLat)
+        .setHTML(
+          `<strong>${escapeHtml(name)}</strong><br/>Grade ${escapeHtml(grade)}<br/>List entry ${entry}<br/><a href="${listEntryUrl(entry)}" target="_blank" rel="noreferrer">Historic England list entry</a>`,
+        )
+        .addTo(map);
+      callbacks.current.onSelectCulture(entry);
+    };
+    const showArea = (event: MapLayerMouseEvent) => {
+      const name = String(event.features?.[0]?.properties?.name ?? "Conservation area");
+      popup()
+        .setLngLat(event.lngLat)
+        .setHTML(`<strong>${escapeHtml(name)}</strong><br/>Conservation area`)
+        .addTo(map);
+    };
+    const hoverBuilding = (event: MapLayerMouseEvent) => {
+      map.getCanvas().style.cursor = "pointer";
+      const entry = Number(event.features?.[0]?.properties?.entry);
+      callbacks.current.onHoverCulture(Number.isFinite(entry) ? entry : null);
+    };
+    const leaveBuilding = () => {
+      map.getCanvas().style.cursor = "";
+      callbacks.current.onHoverCulture(null);
+    };
+    const hoverArea = (event: MapLayerMouseEvent) => {
+      map.getCanvas().style.cursor = "pointer";
+      showArea(event);
+    };
+    const leaveArea = () => {
+      map.getCanvas().style.cursor = "";
+    };
+    const clickCluster = (event: MapLayerMouseEvent) => {
+      const feature = event.features?.[0];
+      const clusterId = Number(feature?.properties?.cluster_id);
+      const source = map.getSource("culture-buildings") as GeoJSONSource | undefined;
+      if (!feature || !source || !Number.isFinite(clusterId)) return;
+      const coordinates = (feature.geometry as GeoJSON.Point).coordinates as [number, number];
+      void source.getClusterExpansionZoom(clusterId).then((zoomLevel) => {
+        map.easeTo({ center: coordinates, zoom: zoomLevel });
+      });
+    };
+    map.on("click", "culture-points", showBuilding);
+    map.on("click", "culture-clusters", clickCluster);
+    map.on("click", "culture-areas", showArea);
+    map.on("mouseenter", "culture-points", hoverBuilding);
+    map.on("mouseleave", "culture-points", leaveBuilding);
+    map.on("mouseenter", "culture-areas", hoverArea);
+    map.on("mouseleave", "culture-areas", leaveArea);
+    map.on("mouseenter", "culture-clusters", () => {
+      map.getCanvas().style.cursor = "pointer";
+    });
+    map.on("mouseleave", "culture-clusters", () => {
+      map.getCanvas().style.cursor = "";
+    });
+    return () => {
+      map.off("click", "culture-points", showBuilding);
+      map.off("click", "culture-clusters", clickCluster);
+      map.off("click", "culture-areas", showArea);
+      map.off("mouseenter", "culture-points", hoverBuilding);
+      map.off("mouseleave", "culture-points", leaveBuilding);
+      map.off("mouseenter", "culture-areas", hoverArea);
+      map.off("mouseleave", "culture-areas", leaveArea);
+      culturePopupRef.current?.remove();
+    };
+  }, [ready]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready || !map.getLayer("culture-points")) return;
+    const active = selectedCultureId ?? hoverCultureId;
+    map.setPaintProperty("culture-points", "circle-stroke-color", [
+      "case",
+      ["==", ["get", "entry"], active ?? -1],
+      "#10262c",
+      "#ffffff",
+    ]);
+    map.setPaintProperty("culture-points", "circle-stroke-width", [
+      "case",
+      ["==", ["get", "entry"], active ?? -1],
+      3,
+      ["==", ["get", "grade"], "I"],
+      1.8,
+      1.2,
+    ]);
+  }, [hoverCultureId, ready, selectedCultureId]);
+
+  useEffect(() => {
+    if (!cultureLegend) culturePopupRef.current?.remove();
+  }, [cultureBuildings, cultureLegend]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready || !cultureLegend || selectedCultureId == null) return;
+    const building = cultureBuildings.find((item) => item.entry === selectedCultureId);
+    if (!building) return;
+    map.easeTo({
+      center: [building.lon, building.lat],
+      zoom: Math.max(map.getZoom(), 15.4),
+      duration: 450,
+    });
+  }, [cultureBuildings, cultureLegend, ready, selectedCultureId]);
+
+  useEffect(() => {
+    const map = mapRef.current;
     if (!map || !ready || !selectedId || !overlayFitKey) return;
     const row = scoresRef.current.find((item) => item.id === selectedId);
     if (!row) return;
     const center: [number, number] = row.station
       ? [row.station.lon, row.station.lat]
       : row.area.centroid;
+    if (overlayFitKey.startsWith("culture") && cultureOutline?.features[0]) {
+      const bounds = geometryBounds(cultureOutline.features[0].geometry as ZoneCollection["features"][number]["geometry"]);
+      if (bounds) {
+        map.fitBounds(bounds, {
+          padding: { top: 72, bottom: 48, left: 36, right: 36 },
+          duration: 600,
+          maxZoom: 14.4,
+        });
+        return;
+      }
+    }
     if (strictRent && overlayFitKey.startsWith("rent") && row.station) {
       const feature = zones.features.find((item) => String(item.properties.id) === row.station?.id);
       const bounds = feature ? geometryBounds(feature.geometry) : null;
@@ -1427,7 +1748,7 @@ export default function MapView({
       ],
       { padding: { top: 72, bottom: 48, left: 36, right: 36 }, duration: 600, maxZoom: 14.4 },
     );
-  }, [overlayFitKey, ready, selectedId, strictRent, zones]);
+  }, [cultureOutline, overlayFitKey, ready, selectedId, strictRent, zones]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1676,6 +1997,22 @@ export default function MapView({
             <span>
               <i className="brand-badge small legend-size"> </i>
               Small store
+            </span>
+          </div>
+        ) : null}
+        {cultureLegend ? (
+          <div className="legend-keys culture-legend">
+            <span>
+              <i className="culture-dot grade-i" /> Grade I
+            </span>
+            <span>
+              <i className="culture-dot grade-iis" /> Grade II*
+            </span>
+            <span>
+              <i className="culture-dot grade-ii" /> Grade II
+            </span>
+            <span>
+              <i className="culture-area-swatch" /> Conservation area
             </span>
           </div>
         ) : null}

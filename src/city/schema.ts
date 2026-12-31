@@ -70,6 +70,7 @@ export interface CharacterRecord {
   listedGradeI: number | null;
   listedGradeIIStar: number | null;
   listedGradeII: number | null;
+  heritageDensity: number | null;
   conservationPct: number | null;
   conservationName: string | null;
   scenicScore: number | null;

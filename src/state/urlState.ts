@@ -1,7 +1,7 @@
 import type { CityBundle, FactorId, StationRecord } from "../city/schema";
 import { DEFAULT_PRESET_ID, PRESETS, resolvePresetPois } from "./presets";
 import type { AppState, Poi, PoiModes } from "./types";
-import { DEFAULT_MODES, FACTOR_ORDER } from "./types";
+import { DEFAULT_MODES, FACTOR_ORDER, PREVIOUS_DEFAULT_FACTOR_ORDER, STATE_VERSION } from "./types";
 import { rocWeights } from "../scoring/priority";
 
 function uid(): string {
@@ -163,7 +163,14 @@ export function readState(
   const sort = params.get("sort");
   const largeRaw = params.get("grocLarge");
   const lateRaw = params.get("grocLate");
-  const order = normaliseOrder((params.get("factors") || "").split(",").filter(Boolean), fallback.factorOrder);
+  const rawOrder = (params.get("factors") || "").split(",").filter(Boolean);
+  let order = normaliseOrder(rawOrder, fallback.factorOrder);
+  const oldDefault =
+    rawOrder.length === PREVIOUS_DEFAULT_FACTOR_ORDER.length &&
+    rawOrder.every((item, index) => item === PREVIOUS_DEFAULT_FACTOR_ORDER[index]);
+  if (params.get("sv") !== STATE_VERSION && oldDefault) {
+    order = [...fallback.factorOrder];
+  }
   const off = (params.get("off") || "")
     .split(",")
     .filter(isFactorId);
@@ -204,6 +211,7 @@ export function readState(
 
 export function writeState(state: AppState): void {
   const params = new URLSearchParams();
+  params.set("sv", STATE_VERSION);
   params.set("flat", state.flatSize);
   if (state.maxPerBed != null) params.set("bed", String(state.maxPerBed));
   params.set("factors", state.factorOrder.join(","));
