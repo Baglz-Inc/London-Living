@@ -2,6 +2,7 @@ import type { CityBundle, FactorId, StationRecord } from "../city/schema";
 import type { AppState, Poi, PoiModes } from "./types";
 import { DEFAULT_MODES, FACTOR_ORDER, PREVIOUS_DEFAULT_FACTOR_ORDER, STATE_VERSION } from "./types";
 import { rocWeights } from "../scoring/priority";
+import { PRESETS, resolvePresetPois } from "./presets";
 
 function uid(): string {
   return Math.random().toString(36).slice(2, 9);
@@ -28,8 +29,7 @@ function normaliseOrder(raw: string[] | null, fallback: FactorId[]): FactorId[] 
 
 const KINGS_CROSS_FALLBACK = { lat: 51.53156, lon: -0.12503 };
 
-export function starterState(
-  _city: CityBundle,
+function kingsCrossState(
   stations: Array<Pick<StationRecord, "name" | "lat" | "lon">> = [],
 ): AppState {
   const station = stations.find((item) => item.name === "King's Cross St Pancras");
@@ -65,6 +65,35 @@ export function starterState(
     strictRent: false,
     largeWalkMin: null,
     lateWalkMin: null,
+    sortMode: "score",
+    dimension: "2d",
+  };
+}
+
+export function starterState(
+  _city: CityBundle,
+  stations: Array<Pick<StationRecord, "name" | "lat" | "lon">> = [],
+): AppState {
+  const nurse = PRESETS.find((item) => item.id === "nurse-st-thomas");
+  if (!nurse?.pois?.length) return kingsCrossState(stations);
+  return {
+    flatSize: nurse.flatSize ?? "threeBed",
+    maxRent: null,
+    maxPerBed: nurse.maxPerBed ?? 1100,
+    factorOrder: [...nurse.factorOrder],
+    factorOff: [...(nurse.factorOff ?? [])],
+    pois: resolvePresetPois(nurse, stations),
+    selectedId: null,
+    compareIds: [],
+    presetId: nurse.id,
+    view: "stations",
+    constraintMode: "minutes",
+    showBoundaries: true,
+    showStationDots: true,
+    showGroceries: false,
+    strictRent: false,
+    largeWalkMin: nurse.largeWalkMin ?? null,
+    lateWalkMin: nurse.lateWalkMin ?? null,
     sortMode: "score",
     dimension: "2d",
   };
@@ -154,9 +183,9 @@ export function readState(
   city: CityBundle,
   stations: Array<Pick<StationRecord, "name" | "lat" | "lon">> = [],
 ): AppState {
-  const fallback = starterState(city, stations);
   const params = new URLSearchParams(window.location.search);
-  if (![...params.keys()].length) return fallback;
+  if (![...params.keys()].length) return starterState(city, stations);
+  const fallback = kingsCrossState(stations);
 
   const pois = withPoiWeights(
     (params.get("pois") || "")

@@ -15,11 +15,16 @@ import { todayHours } from "../scoring/grocery";
 import { GROCERY_BRAND_ORDER, brandById, groceryBrand } from "../scoring/groceryBrand";
 import type { RentMarker } from "../scoring/rentListings";
 import {
-  GRADE_COLOUR,
+  areaCentroid,
+  clusterBlendColour,
+  cultureMarkerKind,
   listEntryUrl,
+  MAP_GRADE_COLOUR,
   readableBuildingName,
+  walkDistanceLabel,
   type CultureArea,
   type CultureBuilding,
+  type ListedGrade,
 } from "../scoring/culture";
 import { haversineKm } from "../scoring/geo";
 import { buildRims } from "../scoring/rims";
@@ -113,6 +118,43 @@ function rentColour(value: number, low: number, high: number): string {
   const b = stops[index + 1];
   const rgb = a.map((channel, i) => Math.round(channel + (b[i] - channel) * local));
   return `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
+}
+
+function cultureGlyph(kind: "church" | "house" | "landmark" | "pin" | "column", star = false): string {
+  if (kind === "church") {
+    return `<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M12 2v3M10.5 3.5h3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M12 5.2 7.2 9.2V20h9.6V9.2L12 5.2Z" fill="currentColor"/><path d="M10.4 20v-4.2h3.2V20" fill="#fffaf4"/></svg>`;
+  }
+  if (kind === "house") {
+    return `<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M4.5 11.2 12 5l7.5 6.2V20H4.5v-8.8Z" fill="currentColor"/><path d="M10 20v-5h4v5" fill="#fffaf4"/></svg>`;
+  }
+  if (kind === "landmark" || kind === "column") {
+    return `<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M5 8.2 12 4l7 4.2H5Z" fill="currentColor"/><path d="M7 9.4h2.1V18H7zm3.9 0h2.2V18h-2.2zm4 0H17V18h-2.1zM5.4 18.2h13.2V20H5.4z" fill="currentColor"/></svg>`;
+  }
+  if (star) {
+    return `<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M12 21s6.4-6.6 6.4-11A6.4 6.4 0 0 0 5.6 10c0 4.4 6.4 11 6.4 11Z" fill="currentColor"/><path d="m12 7.1.7 1.5 1.6.2-1.2 1.1.3 1.6L12 10.7l-1.4.8.3-1.6-1.2-1.1 1.6-.2.7-1.5Z" fill="#fffaf4"/></svg>`;
+  }
+  return `<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M12 21s6.4-6.6 6.4-11A6.4 6.4 0 0 0 5.6 10c0 4.4 6.4 11 6.4 11Z" fill="currentColor"/><circle cx="12" cy="10" r="2.2" fill="#fffaf4"/></svg>`;
+}
+
+function gradeChipClass(grade: string): string {
+  if (grade === "I") return "grade-i";
+  if (grade === "II*") return "grade-iis";
+  return "grade-ii";
+}
+
+function cultureWalkLine(walkM: number): string {
+  const minutes = Math.max(1, Math.round(walkM / 80));
+  return `${walkDistanceLabel(walkM)} · ${minutes} min walk`;
+}
+
+function buildingPopupHtml(building: CultureBuilding): string {
+  const grade = building.grade;
+  const star = grade === "I" ? "★ " : grade === "II*" ? "✦ " : "";
+  return `<article class="culture-popup-card"><span class="grade-chip ${gradeChipClass(grade)}">${star}Grade ${escapeHtml(grade)}</span><h3>${escapeHtml(readableBuildingName(building.name))}</h3><p class="culture-popup-walk">${escapeHtml(cultureWalkLine(building.walkM))}</p><a class="culture-popup-link" href="${listEntryUrl(building.entry)}" target="_blank" rel="noreferrer">View on Historic England</a></article>`;
+}
+
+function areaPopupHtml(name: string): string {
+  return `<article class="culture-popup-card"><span class="grade-chip conservation">Conservation area</span><h3>${escapeHtml(name)}</h3></article>`;
 }
 
 function escapeHtml(value: string): string {
@@ -310,6 +352,9 @@ export default function MapView({
   const markersRef = useRef<Marker[]>([]);
   const groceryMarkersRef = useRef<Marker[]>([]);
   const rentMarkersRef = useRef<Marker[]>([]);
+  const cultureMarkersRef = useRef<Marker[]>([]);
+  const cultureLabelMarkersRef = useRef<Marker[]>([]);
+  const cultureBuildingsRef = useRef(cultureBuildings);
   const rentPopupRef = useRef<Popup | null>(null);
   const culturePopupRef = useRef<Popup | null>(null);
   const [ready, setReady] = useState(false);
@@ -343,6 +388,7 @@ export default function MapView({
   scoresRef.current = scores;
   flowModeRef.current = flowMode;
   cultureLegendRef.current = cultureLegend;
+  cultureBuildingsRef.current = cultureBuildings;
   callbacks.current = {
     onSelect,
     onHover,
@@ -611,8 +657,13 @@ export default function MapView({
         type: "geojson",
         data: emptyCollection(),
         cluster: true,
-        clusterRadius: 42,
+        clusterRadius: 46,
         clusterMaxZoom: 15,
+        clusterProperties: {
+          gradeI: ["+", ["case", ["==", ["get", "grade"], "I"], 1, 0]],
+          gradeIIs: ["+", ["case", ["==", ["get", "grade"], "II*"], 1, 0]],
+          gradeII: ["+", ["case", ["==", ["get", "grade"], "II"], 1, 0]],
+        },
       });
       map.addSource("routes", { type: "geojson", data: emptyCollection() });
       map.addSource("route-changes", { type: "geojson", data: emptyCollection() });
@@ -863,8 +914,8 @@ export default function MapView({
         source: "culture-areas",
         layout: { visibility: "none" },
         paint: {
-          "fill-color": "#fb7185",
-          "fill-opacity": 0.16,
+          "fill-color": "#e8d7b8",
+          "fill-opacity": 0.42,
         },
       });
       map.addLayer({
@@ -873,9 +924,10 @@ export default function MapView({
         source: "culture-areas",
         layout: { visibility: "none" },
         paint: {
-          "line-color": "#fb7185",
-          "line-width": 1.1,
-          "line-opacity": 0.55,
+          "line-color": "#c4a574",
+          "line-width": 1.4,
+          "line-opacity": 0.7,
+          "line-dasharray": [1.6, 1.4],
         },
       });
       map.addLayer({
@@ -895,10 +947,10 @@ export default function MapView({
         filter: ["has", "point_count"],
         layout: { visibility: "none" },
         paint: {
-          "circle-color": "#e11d48",
+          "circle-color": "#e0a06a",
           "circle-radius": ["step", ["get", "point_count"], 14, 12, 18, 40, 22],
-          "circle-stroke-color": "#fff7ed",
-          "circle-stroke-width": 1.5,
+          "circle-opacity": 0,
+          "circle-stroke-opacity": 0,
         },
       });
       map.addLayer({
@@ -912,7 +964,7 @@ export default function MapView({
           "text-size": 11,
           "text-font": ["Open Sans Regular"],
         },
-        paint: { "text-color": "#fff7ed" },
+        paint: { "text-color": "#fff7ed", "text-opacity": 0 },
       });
       map.addLayer({
         id: "culture-points",
@@ -925,21 +977,21 @@ export default function MapView({
             "match",
             ["get", "grade"],
             "I",
-            GRADE_COLOUR.I,
+            MAP_GRADE_COLOUR.I,
             "II*",
-            GRADE_COLOUR["II*"],
-            GRADE_COLOUR.II,
+            MAP_GRADE_COLOUR["II*"],
+            MAP_GRADE_COLOUR.II,
           ],
           "circle-radius": [
             "case",
             ["==", ["get", "grade"], "I"],
-            8,
+            10,
             ["==", ["get", "grade"], "II*"],
-            6,
-            4.2,
+            9,
+            8,
           ],
-          "circle-stroke-color": "#ffffff",
-          "circle-stroke-width": ["case", ["==", ["get", "grade"], "I"], 1.8, 1.2],
+          "circle-opacity": 0,
+          "circle-stroke-opacity": 0,
         },
       });
       map.addLayer({
@@ -1228,6 +1280,10 @@ export default function MapView({
       groceryMarkersRef.current = [];
       rentMarkersRef.current.forEach((marker) => marker.remove());
       rentMarkersRef.current = [];
+      cultureMarkersRef.current.forEach((marker) => marker.remove());
+      cultureMarkersRef.current = [];
+      cultureLabelMarkersRef.current.forEach((marker) => marker.remove());
+      cultureLabelMarkersRef.current = [];
       popupRef.current?.remove();
       rentPopupRef.current?.remove();
       culturePopupRef.current?.remove();
@@ -1263,6 +1319,7 @@ export default function MapView({
           entry: building.entry,
           name: building.name,
           grade: building.grade,
+          walkM: building.walkM,
         },
         geometry: { type: "Point", coordinates: [building.lon, building.lat] },
       })),
@@ -1351,20 +1408,29 @@ export default function MapView({
       map.setPaintProperty(
         "zone-fill",
         "fill-opacity",
-        flowMode
-          ? stationIds.length
-            ? ["case", ["in", ["get", "id"], ["literal", stationIds]], 0.42, 0.04]
-            : 0.06
-          : [
+        cultureLegend
+          ? [
               "case",
               ["get", "active"],
-              0.28,
+              0.12,
               ["get", "excluded"],
-              0.42,
-              ["get", "lowConfidence"],
-              0.48,
-              0.78,
-            ],
+              0.08,
+              0.12,
+            ]
+          : flowMode
+            ? stationIds.length
+              ? ["case", ["in", ["get", "id"], ["literal", stationIds]], 0.42, 0.04]
+              : 0.06
+            : [
+                "case",
+                ["get", "active"],
+                0.28,
+                ["get", "excluded"],
+                0.42,
+                ["get", "lowConfidence"],
+                0.48,
+                0.78,
+              ],
       );
     }
     if (map.getLayer("zone-line")) {
@@ -1597,10 +1663,170 @@ export default function MapView({
 
   useEffect(() => {
     const map = mapRef.current;
+    const clearCultureMarkers = () => {
+      cultureMarkersRef.current.forEach((marker) => marker.remove());
+      cultureMarkersRef.current = [];
+      cultureLabelMarkersRef.current.forEach((marker) => marker.remove());
+      cultureLabelMarkersRef.current = [];
+    };
+    clearCultureMarkers();
+    if (!map || !ready || !cultureLegend) return;
+
+    const showBuildingPopup = (building: CultureBuilding) => {
+      if (!culturePopupRef.current) {
+        culturePopupRef.current = new Popup({
+          closeButton: true,
+          maxWidth: "280px",
+          offset: 16,
+          className: "culture-popup",
+        });
+      }
+      popupRef.current?.remove();
+      culturePopupRef.current
+        .setLngLat([building.lon, building.lat])
+        .setHTML(buildingPopupHtml(building))
+        .addTo(map);
+      callbacks.current.onSelectCulture(building.entry);
+    };
+
+    const syncCultureMarkers = () => {
+      cultureMarkersRef.current.forEach((marker) => marker.remove());
+      cultureMarkersRef.current = [];
+      const source = map.getSource("culture-buildings");
+      if (!source) return;
+      const seen = new Set<string>();
+      const features = map.querySourceFeatures("culture-buildings");
+      for (const feature of features) {
+        const props = feature.properties ?? {};
+        const geometry = feature.geometry;
+        if (geometry.type !== "Point") continue;
+        const coordinates = geometry.coordinates as [number, number];
+        if (props.cluster) {
+          const key = `c:${props.cluster_id}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const count = Number(props.point_count ?? 0);
+          const colour = clusterBlendColour(
+            Number(props.gradeI ?? 0),
+            Number(props.gradeIIs ?? 0),
+            Number(props.gradeII ?? 0),
+          );
+          const size = count < 8 ? 26 : count < 20 ? 30 : count < 50 ? 34 : 38;
+          const element = document.createElement("button");
+          element.type = "button";
+          element.className = "culture-cluster";
+          element.style.width = `${size}px`;
+          element.style.height = `${size}px`;
+          element.style.background = `color-mix(in srgb, ${colour} 52%, white)`;
+          element.style.color = "#5a3a2a";
+          element.innerHTML = `${cultureGlyph("column")}<span>${count}</span>`;
+          element.setAttribute("aria-label", `${count} listed buildings`);
+          element.addEventListener("click", (event) => {
+            event.stopPropagation();
+            const clusterId = Number(props.cluster_id);
+            const clusterSource = map.getSource("culture-buildings") as GeoJSONSource | undefined;
+            if (!clusterSource || !Number.isFinite(clusterId)) return;
+            void clusterSource.getClusterExpansionZoom(clusterId).then((zoomLevel) => {
+              map.easeTo({ center: coordinates, zoom: zoomLevel });
+            });
+          });
+          cultureMarkersRef.current.push(
+            new Marker({ element, anchor: "center" }).setLngLat(coordinates).addTo(map),
+          );
+          continue;
+        }
+        const entry = Number(props.entry);
+        if (!Number.isFinite(entry)) continue;
+        const key = `b:${entry}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const building =
+          cultureBuildingsRef.current.find((item) => item.entry === entry) ??
+          ({
+            entry,
+            name: String(props.name ?? "Listed building"),
+            grade: (String(props.grade ?? "II") as ListedGrade),
+            lon: coordinates[0],
+            lat: coordinates[1],
+            walkM: Number(props.walkM ?? 0),
+          } satisfies CultureBuilding);
+        const kind = cultureMarkerKind(building.name);
+        const element = document.createElement("button");
+        element.type = "button";
+        element.className = `culture-pin grade-${building.grade === "II*" ? "iis" : building.grade.toLowerCase()}`;
+        element.dataset.cultureId = String(entry);
+        element.style.background = MAP_GRADE_COLOUR[building.grade];
+        element.innerHTML = cultureGlyph(kind, building.grade === "I" && kind === "pin");
+        element.title = readableBuildingName(building.name);
+        element.setAttribute("aria-label", readableBuildingName(building.name));
+        element.addEventListener("click", (event) => {
+          event.stopPropagation();
+          showBuildingPopup(building);
+        });
+        element.addEventListener("mouseenter", () => callbacks.current.onHoverCulture(entry));
+        element.addEventListener("mouseleave", () => callbacks.current.onHoverCulture(null));
+        cultureMarkersRef.current.push(
+          new Marker({ element, anchor: kind === "pin" ? "bottom" : "center" })
+            .setLngLat(coordinates)
+            .addTo(map),
+        );
+      }
+
+      cultureLabelMarkersRef.current.forEach((marker) => marker.remove());
+      cultureLabelMarkersRef.current = [];
+      if (map.getZoom() < 12.8) return;
+      const placed: Array<{ x: number; y: number }> = [];
+      const areas = [...cultureAreas].sort((left, right) => left.name.localeCompare(right.name));
+      for (const area of areas) {
+        const centre = areaCentroid(area.geometry);
+        if (!centre) continue;
+        const point = map.project(centre);
+        if (placed.some((other) => Math.hypot(other.x - point.x, other.y - point.y) < 78)) continue;
+        placed.push({ x: point.x, y: point.y });
+        const element = document.createElement("div");
+        element.className = "culture-area-label";
+        element.textContent = area.name;
+        cultureLabelMarkersRef.current.push(
+          new Marker({ element, anchor: "center" }).setLngLat(centre).addTo(map),
+        );
+      }
+    };
+
+    const onSource = (event: { sourceId?: string; isSourceLoaded?: boolean }) => {
+      if (event.sourceId === "culture-buildings" && event.isSourceLoaded) syncCultureMarkers();
+    };
+    syncCultureMarkers();
+    map.on("moveend", syncCultureMarkers);
+    map.on("sourcedata", onSource);
+    return () => {
+      map.off("moveend", syncCultureMarkers);
+      map.off("sourcedata", onSource);
+      clearCultureMarkers();
+    };
+  }, [cultureAreas, cultureBuildings, cultureLegend, ready, zoom]);
+
+  useEffect(() => {
+    for (const marker of cultureMarkersRef.current) {
+      const element = marker.getElement();
+      const id = Number(element.dataset.cultureId);
+      element.classList.toggle(
+        "hot",
+        Number.isFinite(id) && (id === hoverCultureId || id === selectedCultureId),
+      );
+    }
+  }, [hoverCultureId, selectedCultureId, cultureBuildings, cultureLegend, zoom]);
+
+  useEffect(() => {
+    const map = mapRef.current;
     if (!map || !ready) return;
     const popup = () => {
       if (!culturePopupRef.current) {
-        culturePopupRef.current = new Popup({ closeButton: true, maxWidth: "280px", offset: 12 });
+        culturePopupRef.current = new Popup({
+          closeButton: true,
+          maxWidth: "280px",
+          offset: 16,
+          className: "culture-popup",
+        });
       }
       return culturePopupRef.current;
     };
@@ -1608,23 +1834,23 @@ export default function MapView({
       const feature = event.features?.[0];
       const entry = Number(feature?.properties?.entry);
       if (!Number.isFinite(entry)) return;
-      const grade = String(feature?.properties?.grade ?? "");
-      const name = readableBuildingName(String(feature?.properties?.name ?? "Listed building"));
+      const building =
+        cultureBuildingsRef.current.find((item) => item.entry === entry) ??
+        ({
+          entry,
+          name: String(feature?.properties?.name ?? "Listed building"),
+          grade: (String(feature?.properties?.grade ?? "II") as ListedGrade),
+          lon: event.lngLat.lng,
+          lat: event.lngLat.lat,
+          walkM: Number(feature?.properties?.walkM ?? 0),
+        } satisfies CultureBuilding);
       popupRef.current?.remove();
-      popup()
-        .setLngLat(event.lngLat)
-        .setHTML(
-          `<strong>${escapeHtml(name)}</strong><br/>Grade ${escapeHtml(grade)}<br/>List entry ${entry}<br/><a href="${listEntryUrl(entry)}" target="_blank" rel="noreferrer">Historic England list entry</a>`,
-        )
-        .addTo(map);
+      popup().setLngLat(event.lngLat).setHTML(buildingPopupHtml(building)).addTo(map);
       callbacks.current.onSelectCulture(entry);
     };
     const showArea = (event: MapLayerMouseEvent) => {
       const name = String(event.features?.[0]?.properties?.name ?? "Conservation area");
-      popup()
-        .setLngLat(event.lngLat)
-        .setHTML(`<strong>${escapeHtml(name)}</strong><br/>Conservation area`)
-        .addTo(map);
+      popup().setLngLat(event.lngLat).setHTML(areaPopupHtml(name)).addTo(map);
     };
     const hoverBuilding = (event: MapLayerMouseEvent) => {
       map.getCanvas().style.cursor = "pointer";
@@ -1635,9 +1861,8 @@ export default function MapView({
       map.getCanvas().style.cursor = "";
       callbacks.current.onHoverCulture(null);
     };
-    const hoverArea = (event: MapLayerMouseEvent) => {
+    const hoverArea = () => {
       map.getCanvas().style.cursor = "pointer";
-      showArea(event);
     };
     const leaveArea = () => {
       map.getCanvas().style.cursor = "";
@@ -1722,13 +1947,16 @@ export default function MapView({
       duration: 450,
     });
     if (!culturePopupRef.current) {
-      culturePopupRef.current = new Popup({ closeButton: true, maxWidth: "280px", offset: 12 });
+      culturePopupRef.current = new Popup({
+        closeButton: true,
+        maxWidth: "280px",
+        offset: 16,
+        className: "culture-popup",
+      });
     }
     culturePopupRef.current
       .setLngLat([building.lon, building.lat])
-      .setHTML(
-        `<strong>${escapeHtml(readableBuildingName(building.name))}</strong><br/>Grade ${escapeHtml(building.grade)}<br/>List entry ${building.entry}<br/><a href="${listEntryUrl(building.entry)}" target="_blank" rel="noreferrer">Historic England list entry</a>`,
-      )
+      .setHTML(buildingPopupHtml(building))
       .addTo(map);
   }, [cultureFocusNonce, ready]);
 

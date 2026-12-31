@@ -49,6 +49,7 @@ import {
   type CultureBundle,
 } from "./scoring/culture";
 import { derivedFactorWeights, moveItem, rocPercent } from "./scoring/priority";
+import { activeScoreRange, scoreColour } from "./scoring/colour";
 import { applyScoreLimits, scoreAreas, scoreStations, type AreaScore } from "./scoring/score";
 import {
   cachedStreetRoute,
@@ -1227,6 +1228,7 @@ export default function App() {
   };
 
   const openRanked = scores.filter((row) => !row.excluded);
+  const candidateScoreRange = activeScoreRange(scores);
   const rankOf = (id: string) => {
     const index = openRanked.findIndex((row) => row.id === id);
     return index < 0 ? null : index + 1;
@@ -2144,7 +2146,7 @@ export default function App() {
                     ) : (
                       <>
                         <span className="rank-rent">
-                          <strong>{rentRangeLabel(row)}</strong>
+                          <span className="rank-rent-value">{rentRangeLabel(row)}</span>
                           {row.rentConfidence ? (
                             <span className={`badge confidence-${row.rentConfidence.toLowerCase()}`}>
                               {row.rentConfidence}
@@ -2170,7 +2172,7 @@ export default function App() {
                                 title={`${poi.name}: ${best ? `${Math.round(best.minutes)} min` : "no time"}`}
                               >
                                 <span className="rank-place-name">{poi.name}</span>
-                                <strong>{best ? `${Math.round(best.minutes)} min` : "—"}</strong>
+                                <span className="rank-minutes">{best ? `${Math.round(best.minutes)} min` : "—"}</span>
                                 {best ? (
                                   <span className="rank-mode" title={best.mode}>
                                     <RankModeIcon mode={best.mode} />
@@ -2185,7 +2187,19 @@ export default function App() {
                       </>
                     )}
                   </span>
-                  <span className="score-pill">{row.excluded ? "Out" : row.score.toFixed(1)}</span>
+                  <span
+                    className="score-pill"
+                    style={
+                      row.excluded
+                        ? undefined
+                        : {
+                            color: scoreColour(row.score, false, candidateScoreRange),
+                            background: `color-mix(in srgb, ${scoreColour(row.score, false, candidateScoreRange)} 16%, white)`,
+                          }
+                    }
+                  >
+                    {row.excluded ? "Out" : row.score.toFixed(1)}
+                  </span>
                 </button>
               ))}
             </div>

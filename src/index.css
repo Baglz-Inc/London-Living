@@ -1009,29 +1009,34 @@ select {
 
 .rank {
   display: grid;
-  gap: 6px;
+  gap: 8px;
 }
 
 .rank-item {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) 44px;
-  gap: 8px;
+  grid-template-columns: 22px minmax(0, 1fr) 48px;
+  gap: 10px;
   align-items: start;
-  border: 1px solid var(--line);
+  border: 1px solid #e6ecee;
+  border-radius: 10px;
   background: white;
-  padding: 8px;
+  padding: 11px 10px 10px;
   cursor: pointer;
   text-align: left;
+  font-family: "Avenir Next", "Segoe UI", sans-serif;
+  line-height: 1.35;
 }
 
 .rank-index {
-  font-weight: 700;
-  padding-top: 2px;
+  color: #8a9aa1;
+  font-size: 11px;
+  font-weight: 500;
+  padding-top: 3px;
 }
 
 .rank-body {
   display: grid;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -1040,7 +1045,9 @@ select {
   align-items: center;
   gap: 6px;
   min-width: 0;
-  font-weight: 700;
+  font-size: 14px;
+  font-weight: 600;
+  color: #243940;
 }
 
 .rank-name {
@@ -1060,16 +1067,17 @@ select {
   gap: 6px;
 }
 
-.rank-rent strong {
-  font-size: 16px;
-  font-weight: 800;
-  letter-spacing: -0.01em;
+.rank-rent-value {
+  color: #3d555c;
+  font-size: 15px;
+  font-weight: 550;
+  letter-spacing: 0;
 }
 
 .rank-places {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 3px 8px;
+  gap: 5px 10px;
 }
 
 .rank-place {
@@ -1079,6 +1087,7 @@ select {
   align-items: center;
   min-width: 0;
   font-size: 12px;
+  color: #7b8c93;
 }
 
 .rank-mode {
@@ -1086,22 +1095,27 @@ select {
   place-items: center;
   width: 14px;
   height: 14px;
+  color: #8a9aa1;
 }
 
 .rank-place-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: #7b8c93;
+  font-weight: 400;
 }
 
-.rank-place strong {
-  font-weight: 800;
+.rank-minutes {
+  color: #31484f;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
 
 .rank-place.over,
-.rank-place.over strong {
+.rank-place.over .rank-minutes,
+.rank-place.over .rank-mode {
   color: #c2410c;
 }
 
@@ -1111,7 +1125,8 @@ select {
 
 .rank-item.active,
 .rank-item:hover {
-  border-color: var(--ink);
+  border-color: #c5d3d7;
+  background: #fbfcfc;
 }
 
 .rank-item.excluded {
@@ -1120,9 +1135,17 @@ select {
 }
 
 .score-pill {
+  justify-self: end;
+  min-width: 40px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: #f3f6f7;
+  color: #5d6d74;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
-  font-weight: 700;
-  text-align: right;
+  font-weight: 600;
+  text-align: center;
+  line-height: 1.3;
 }
 
 .badge {
@@ -2422,17 +2445,17 @@ select {
 .culture-dot.grade-i {
   width: 13px;
   height: 13px;
-  background: #e11d48;
+  background: #d9897a;
 }
 
 .culture-dot.grade-iis {
   width: 11px;
   height: 11px;
-  background: #f97316;
+  background: #e0a06a;
 }
 
 .culture-dot.grade-ii {
-  background: #d97706;
+  background: #d4b06a;
 }
 
 .culture-area-swatch {
@@ -2440,6 +2463,133 @@ select {
   height: 10px;
   display: inline-block;
   border-radius: 4px;
-  background: rgba(251, 113, 133, 0.35);
-  border: 1px solid #fb7185;
+  background: rgba(232, 215, 184, 0.85);
+  border: 1px dashed #c4a574;
+}
+
+.culture-cluster {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 0;
+  border: 2px solid rgba(255, 255, 255, 0.95);
+  border-radius: 999px;
+  box-shadow: 0 2px 8px rgba(90, 52, 28, 0.2);
+  font-family: "Avenir Next", "Segoe UI", sans-serif;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.culture-cluster svg {
+  width: 11px;
+  height: 11px;
+}
+
+.culture-pin {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 2px solid #fffaf4;
+  border-radius: 50%;
+  color: #fffaf4;
+  box-shadow: 0 2px 6px rgba(90, 52, 28, 0.22);
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+
+.culture-pin.grade-i {
+  width: 26px;
+  height: 26px;
+}
+
+.culture-pin:hover,
+.culture-pin.hot {
+  transform: scale(1.22);
+  z-index: 4;
+}
+
+.culture-area-label {
+  max-width: 140px;
+  color: #7a5a3a;
+  font-family: Palatino, "Palatino Linotype", Georgia, serif;
+  font-size: 12px;
+  font-style: italic;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  text-shadow:
+    0 0 4px #fffaf4,
+    0 1px 0 #fffaf4,
+    1px 0 0 #fffaf4,
+    -1px 0 0 #fffaf4;
+  pointer-events: none;
+}
+
+.maplibregl-popup.culture-popup {
+  z-index: 40;
+}
+
+.culture-popup .maplibregl-popup-content {
+  padding: 12px 14px 12px;
+  border: 1px solid #f3d2b3;
+  border-radius: 16px;
+  background: #fffaf5;
+  box-shadow: 0 12px 28px rgba(90, 52, 28, 0.18);
+  font-family: "Avenir Next", "Segoe UI", sans-serif;
+}
+
+.culture-popup .maplibregl-popup-close-button {
+  top: 8px;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #fff1e0;
+  color: #9a5b32;
+  font-size: 16px;
+  line-height: 22px;
+}
+
+.culture-popup .maplibregl-popup-tip {
+  border-top-color: #fffaf5;
+  border-bottom-color: #fffaf5;
+  border-left-color: #fffaf5;
+  border-right-color: #fffaf5;
+}
+
+.culture-popup-card {
+  display: grid;
+  gap: 6px;
+  padding-right: 18px;
+}
+
+.culture-popup-card h3 {
+  margin: 0;
+  color: #5a3a2a;
+  font-family: Palatino, "Palatino Linotype", Georgia, serif;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.culture-popup-walk {
+  margin: 0;
+  color: #8a6a52;
+  font-size: 12px;
+}
+
+.culture-popup-link {
+  justify-self: start;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #fff1e0;
+  color: #9a4d1c;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
 }
