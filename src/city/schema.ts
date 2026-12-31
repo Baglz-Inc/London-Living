@@ -31,6 +31,7 @@ export interface AreaRecord {
   centroid: [number, number];
   population: number;
   rent: Record<HomeSize, RentBand>;
+  listingRent?: Record<HomeSize, StationRent>;
   wellbeing: {
     year: string;
     happiness: number | null;

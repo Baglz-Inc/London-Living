@@ -78,6 +78,7 @@ def main() -> None:
             msoa_median,
             within_label="inside this station's zone",
             radius_km=None,
+            listings_only=True,
         )
         station["rentStrict"] = rents
         station["listingsStrict"] = nearby
@@ -102,8 +103,10 @@ def main() -> None:
 
     bundle["strictRent"] = {
         "rule": (
-            "Strict rent uses a listing when its stored coordinate lies inside "
-            "this station's zone. The trim, blend, and ONS fallback stay the same."
+            "Strict rent uses the median of the trimmed time-adjusted listings "
+            "inside this station's zone. It does not blend toward ONS and it does "
+            "not use an ONS fallback. A station needs at least 4 listings of the "
+            "chosen size."
         ),
         "beds": BEDS,
         "sizes": SIZES,

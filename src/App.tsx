@@ -91,6 +91,13 @@ export default function App() {
   const [rentListingError, setRentListingError] = useState<string | null>(null);
   const [rentSources, setRentSources] = useState<RentSourceInfo[]>([]);
   const [rentView, setRentView] = useState<RentViewSize>("threeBed");
+  const [postcodeDistricts, setPostcodeDistricts] = useState<GeoJSON.FeatureCollection | null>(null);
+  const [postcodeRents, setPostcodeRents] = useState<Record<
+    string,
+    Record<HomeSize, { listingCount: number; perBed: number | null; perBedQ1: number | null; perBedQ3: number | null }>
+  > | null>(null);
+  const [postcodeSize, setPostcodeSize] = useState<HomeSize>("threeBed");
+  const [showPostcodeZones, setShowPostcodeZones] = useState(true);
   const [selectedRentMarkerId, setSelectedRentMarkerId] = useState<string | null>(null);
   const [hoverRentMarkerId, setHoverRentMarkerId] = useState<string | null>(null);
   const [selectedStoreId, setSelectedStoreId] = useState<string | null>(null);
@@ -284,8 +291,9 @@ export default function App() {
       groceryById,
       { largeWalkMin: null, lateWalkMin: null },
       poiSearches,
+      Boolean(state.strictRent),
     );
-  }, [city, stationsBundle, scoredStations, graph, graphData, weights, groceryById, poiTravelKey, enabledPoiKey, state?.flatSize, scoredPois, poiSearches]);
+  }, [city, stationsBundle, scoredStations, graph, graphData, weights, groceryById, poiTravelKey, enabledPoiKey, state?.flatSize, state?.strictRent, scoredPois, poiSearches]);
 
   const stationScores = useMemo(() => {
     if (!state) return [];
@@ -297,6 +305,7 @@ export default function App() {
       state.constraintMode,
       { largeWalkMin: state.largeWalkMin, lateWalkMin: state.lateWalkMin },
       state.sortMode,
+      Boolean(state.strictRent),
     );
   }, [
     stationBase,
@@ -307,6 +316,7 @@ export default function App() {
     state?.largeWalkMin,
     state?.lateWalkMin,
     state?.sortMode,
+    state?.strictRent,
   ]);
 
   const boroughBase = useMemo(() => {
@@ -332,7 +342,7 @@ export default function App() {
 
   const scores = useMemo(() => {
     if (!state) return [];
-    if (state.view === "stations") return stationScores;
+    if (state.view !== "boroughs") return stationScores;
     return applyScoreLimits(
       boroughBase,
       scoredPois,
@@ -366,6 +376,39 @@ export default function App() {
     setHoverRentMarkerId(null);
     if (state?.flatSize) setRentView(state.flatSize);
   }, [state?.selectedId, state?.flatSize]);
+
+  useEffect(() => {
+    if (state?.flatSize) setPostcodeSize(state.flatSize);
+  }, [state?.flatSize, state?.view]);
+
+  useEffect(() => {
+    if (state?.view !== "postcodes" || postcodeDistricts) return;
+    let cancelled = false;
+    Promise.all([
+      fetch("/data/london/postcode-districts.geojson").then((response) => {
+        if (!response.ok) throw new Error("The postcode district file did not load.");
+        return response.json() as Promise<GeoJSON.FeatureCollection>;
+      }),
+      fetch("/data/london/postcode-rents.json").then((response) => {
+        if (!response.ok) throw new Error("The postcode rent file did not load.");
+        return response.json() as Promise<{
+          districts: Record<
+            string,
+            Record<HomeSize, { listingCount: number; perBed: number | null; perBedQ1: number | null; perBedQ3: number | null }>
+          >;
+        }>;
+      }),
+    ])
+      .then(([districts, rents]) => {
+        if (cancelled) return;
+        setPostcodeDistricts(districts);
+        setPostcodeRents(rents.districts);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [state?.view, postcodeDistricts]);
 
   useEffect(() => {
     if (detailTab !== "rent" || rentListings || rentListingError) return;
@@ -1033,7 +1076,7 @@ export default function App() {
   const candidateRows = (() => {
     if (!searchActive) {
       return scores
-        .slice(0, state.view === "stations" ? 80 : scores.length)
+        .slice(0, state.view === "boroughs" ? scores.length : 80)
         .map((row) => ({ row, rank: rankOf(row.id) }));
     }
     const matches = scores.filter((row) => placeNameMatches(row.name, candidateQuery));
@@ -1099,6 +1142,10 @@ export default function App() {
               hoverId={hoverId}
               placing={placing}
               view={state.view}
+              postcodeDistricts={postcodeDistricts}
+              postcodeRents={postcodeRents}
+              postcodeSize={postcodeSize}
+              showPostcodeZones={showPostcodeZones}
               showBoundaries
               showStationDots={state.showStationDots}
               showGroceries={groceryOverlay}
@@ -1180,6 +1227,13 @@ export default function App() {
               >
                 Boroughs
               </button>
+              <button
+                type="button"
+                className={state.view === "postcodes" ? "active" : ""}
+                onClick={() => update({ view: "postcodes", selectedId: null, presetId: state.presetId })}
+              >
+                Postcodes
+              </button>
             </div>
             <div className="segmented">
               <button
@@ -1229,19 +1283,52 @@ export default function App() {
                 Station dots
               </label>
             )}
-            <label
-              className="toggle"
-              title="Use only listings inside this station's zone."
-            >
-              <input
-                type="checkbox"
-                checked={state.strictRent}
-                onChange={(event) =>
-                  update({ strictRent: event.target.checked, presetId: state.presetId })
-                }
-              />
-              Strict rent
-            </label>
+            {state.view === "postcodes" ? (
+              <>
+                <div className="segmented" role="tablist" aria-label="Postcode home size">
+                  {(
+                    [
+                      ["room", "Room"],
+                      ["oneBed", "1"],
+                      ["twoBed", "2"],
+                      ["threeBed", "3"],
+                      ["fourBed", "4+"],
+                    ] as Array<[HomeSize, string]>
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={postcodeSize === id ? "active" : ""}
+                      onClick={() => setPostcodeSize(id)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <label className="toggle">
+                  <input
+                    type="checkbox"
+                    checked={showPostcodeZones}
+                    onChange={(event) => setShowPostcodeZones(event.target.checked)}
+                  />
+                  Zone outlines
+                </label>
+              </>
+            ) : (
+              <label
+                className="toggle"
+                title="Use listings inside this station's zone. A station needs at least 4 listings."
+              >
+                <input
+                  type="checkbox"
+                  checked={state.strictRent}
+                  onChange={(event) =>
+                    update({ strictRent: event.target.checked, presetId: state.presetId })
+                  }
+                />
+                Strict rent
+              </label>
+            )}
           </div>
         </section>
 
@@ -1258,7 +1345,9 @@ export default function App() {
               flatSize={state.flatSize}
               pois={scoredPois}
               weights={weights}
-              sources={[...city.sources, ...groceries.sources]}
+              sources={[...city.sources, ...groceries.sources].filter(
+                (source) => source.id !== "ons-london-rent-2026q1",
+              )}
               stations={stationsBundle.stations}
               groceryBuiltAt={groceries.builtAt}
               groceryStores={groceries.stores}
@@ -1752,9 +1841,12 @@ export default function App() {
           {sidebarTab === "candidates" && (
           <>
           <section className="card">
-            <h2>{state.view === "stations" ? "Ranked stations" : "Ranked boroughs"}</h2>
+            <h2>{state.view === "boroughs" ? "Ranked boroughs" : "Ranked stations"}</h2>
+            {state.view === "postcodes" ? (
+              <p className="hint">Postcodes shows listing rents. It does not change this ranking.</p>
+            ) : null}
             <label className="field candidate-search">
-              {state.view === "stations" ? "Search stations" : "Search boroughs"}
+              {state.view === "boroughs" ? "Search boroughs" : "Search stations"}
               <input
                 value={candidateQuery}
                 onChange={(event) => setCandidateQuery(event.target.value)}
@@ -1772,8 +1864,8 @@ export default function App() {
                     current ? { ...current, selectedId: top.id } : current,
                   );
                 }}
-                placeholder={state.view === "stations" ? "Oval, King's Cross…" : "Camden, Hackney…"}
-                aria-label={state.view === "stations" ? "Search stations" : "Search boroughs"}
+                placeholder={state.view === "boroughs" ? "Camden, Hackney…" : "Oval, King's Cross…"}
+                aria-label={state.view === "boroughs" ? "Search boroughs" : "Search stations"}
               />
             </label>
             <div className="poi-chips place-toggles" role="group" aria-label="Place switches">
@@ -1810,7 +1902,7 @@ export default function App() {
             <p className="muted">
               Muted rows fail a hard limit. A Pareto mark means no other open place is better on
               every active factor.
-              {state.view === "stations" && !searchActive ? " The list shows the first 80 rows." : ""}
+              {state.view !== "boroughs" && !searchActive ? " The list shows the first 80 rows." : ""}
               {searchActive ? " Search looks through every place and keeps the original rank." : ""}
             </p>
             <div className="rank">
@@ -2153,8 +2245,25 @@ export default function App() {
               hour uses labelled typical brand hours. The index gives the largest weight to the
               walk to the nearest large store.
             </p>
+            <p>
+              Rent is the median of the trimmed asking rents for the chosen home size. The build
+              moves older asking rents to November 2026 with the ONS London private rent price
+              index. A station uses listings within 800 m. When Strict rent is on, a station uses
+              listings inside its zone. A borough uses listings inside the borough. A place needs
+              at least 4 listings of that size. The rent check uses the lower of the typical rent
+              and the lower quartile.
+            </p>
+            <p>
+              The Postcodes view colours each postcode district by the median rent per bed of the
+              listings inside that district. A district with fewer than 4 listings stays grey.
+              This view does not change scores, commutes, or the ranking. District outlines come
+              from Wikipedia, via the missinglink/uk-postcode-polygons GeoJSON dump, under the
+              Creative Commons Attribution-ShareAlike 3.0 licence.
+            </p>
             <ul>
-              {[...city.sources, ...groceries.sources].map((source) => (
+              {[...city.sources, ...groceries.sources]
+                .filter((source) => source.id !== "ons-london-rent-2026q1")
+                .map((source) => (
                 <li key={source.id}>
                   <a href={source.url} target="_blank" rel="noreferrer">
                     {source.title}

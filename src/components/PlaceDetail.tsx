@@ -41,7 +41,6 @@ import { displayedMinutes, visibleModes } from "../scoring/visibleModes";
 import {
   BEDROOM_RULES,
   FACTOR_LABELS,
-  HOME_BEDS,
   HOME_LABELS,
   type Poi,
 } from "../state/types";
@@ -185,7 +184,8 @@ export default function PlaceDetail({
     dir: 1,
   });
   const rentRowRefs = useRef(new Map<string, HTMLTableRowElement>());
-  const rent = row.station?.rent[rentView === "all" ? flatSize : rentView];
+  const rentSize = rentView === "all" ? flatSize : rentView;
+  const rent = row.station?.rent[rentSize] ?? row.area.listingRent?.[rentSize];
   const rentOrigin = row.station
     ? { lon: row.station.lon, lat: row.station.lat }
     : { lon: row.area.centroid[0], lat: row.area.centroid[1] };
@@ -772,28 +772,17 @@ export default function PlaceDetail({
               ) : null}
             </>
           ) : (
-            <p className="muted">
-              {HOME_LABELS[flatSize]} · {rentRangeLabel(row)}
-            </p>
+            <>
+              <p className="muted">
+                {HOME_LABELS[flatSize]} · {rentRangeLabel(row)}
+              </p>
+              <p className="muted">
+                {row.area.listingRent?.[flatSize]?.listingCount ?? 0} listings inside this
+                borough.
+              </p>
+            </>
           )}
           <div className="facts rent-secondary">
-            <div className="fact">
-              <span className="muted">Score rent</span>
-              <strong>{rentRangeLabel(row)}</strong>
-            </div>
-            <div className="fact">
-              <span className="muted">ONS district median</span>
-              <strong>
-                {money(rent?.districtMedian)}
-                {rent?.districtMedian != null
-                  ? ` · ${money(rent.districtMedian / HOME_BEDS[rentView === "all" ? flatSize : rentView])}/bed`
-                  : ""}
-              </strong>
-            </div>
-            <div className="fact">
-              <span className="muted">ONS borough median</span>
-              <strong>{money(rent?.boroughMedian)}</strong>
-            </div>
             <div className="fact">
               <span className="muted">Crime per 1,000</span>
               <strong>{num(row.station?.crime.ratePer1000 ?? row.area.crime.ratePer1000, 1)}</strong>
@@ -821,19 +810,25 @@ export default function PlaceDetail({
             <summary>How the rent figure is calculated</summary>
             <p>{BEDROOM_RULES[flatSize]}</p>
             <p className="muted">{row.rentLabel}</p>
+            <p className="muted">
+              Rent is the median of the trimmed, time-adjusted listings
+              {row.station
+                ? strictRent
+                  ? " inside this station's zone"
+                  : " within 800 m"
+                : " inside this borough"}
+              . The build moves older asking rents to November 2026 prices. A place needs at
+              least 4 listings of the chosen size. The rent check uses the lower of that median
+              and the lower quartile.
+            </p>
             {rent && rentView !== "all" ? (
               <p className="muted">
-                Blend weight on listings: {rent.blendWeight == null ? "none" : rent.blendWeight}.
-                Baseline monthly rent: {money(rent.baselineMonthly)}. Date range:{" "}
-                {rent.dateFrom ?? "none"} to {rent.dateTo ?? "none"}. Postcode district:{" "}
-                {row.station?.postcodeDistrict ?? "not found"}.
+                Date range: {rent.dateFrom ?? "none"} to {rent.dateTo ?? "none"}.
+                {row.station
+                  ? ` Postcode district: ${row.station.postcodeDistrict ?? "not found"}.`
+                  : ""}
               </p>
             ) : null}
-            <p className="muted">
-              Asking rents sit above the ONS district median, because ONS includes existing
-              tenancies and the listings are current asking prices. The blend therefore gives
-              the ONS baseline more weight.
-            </p>
             {row.station ? (
               <p className="muted">
                 {row.station.crime.note} Period: {row.station.crime.period}. Safety grain:{" "}
@@ -842,7 +837,9 @@ export default function PlaceDetail({
             ) : null}
             {row.area.wellbeing.note ? <p className="muted">{row.area.wellbeing.note}</p> : null}
             <ul className="source-mini">
-              {sources.map((source) => (
+              {sources
+                .filter((source) => source.id !== "ons-london-rent-2026q1")
+                .map((source) => (
                 <li key={source.id}>
                   {source.title} · {source.vintage}
                 </li>

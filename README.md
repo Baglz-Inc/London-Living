@@ -25,7 +25,7 @@ npm run preview
 ## What the app does
 
 - The main view scores station hubs. A hub is a station and the area within a 5 to 10 minute walk.
-- You can switch the map between Stations and Boroughs.
+- You can switch the map between Stations, Boroughs, and Postcodes.
 - The station view draws a Voronoi zone around each station. The zone stops at 1.35 km and at the Greater London boundary. The app splits Greater London along the Thames centreline. It builds the zones on the north bank and the south bank separately. A zone stays on the bank of its station. Land on one bank belongs only to stations on that bank.
 - You can switch the map between 2D and 3D. In 3D, the zone height follows the score range of the current candidates. The lowest open score is the short block. The highest open score is the tall block. The 3D view draws a thin rim on each block. The 3D view hides the station dots.
 - Click a zone, a station, a borough, or a ranking row to open the details in the right sidebar. The map draws the routes from that place to the pins.
@@ -37,7 +37,7 @@ npm run preview
 - The map zooms to the results when you apply a preset, move a pin, or change a travel or budget limit.
 - The map always draws the borough lines. An old address that turned the borough lines off does not hide them.
 - You can show or hide the station dots.
-- The Strict rent switch is off at first. The address stores the switch. When the switch is on, a station uses a listing when the stored listing coordinate lies inside this station's zone. The 800 m radius does not apply in this mode. A district-only listing uses the same stored coordinate as in normal mode. If two stations share one zone, both stations may use that zone. The only difference from normal mode is which listings the station selects. The trim, the blend, the ONS fallback, the confidence, the rent cap, and the scores then use that listing set. When the switch is off, rent stays as before.
+- The Strict rent switch is off at first. The address stores the switch. Rent uses only known listings. The typical rent is the median of the trimmed, time-adjusted listings of the chosen size. A station needs at least 4 listings of that size. Below that, the station stays excluded, and the reason names the listing count. The station stays searchable and openable, and its listings still show. The rent check uses the lower of the listing median and the lower quartile. When the switch is off, a station uses listings within 800 m. When the switch is on, a station uses a listing when the stored listing coordinate lies inside this station's zone. The 800 m radius does not apply in this mode. A district-only listing uses the same stored coordinate as in normal mode. If two stations share one zone, both stations may use that zone. The selection area is the only difference between the two modes.
 - The map uses a light grey basemap and MapLibre GL JS. The Topology tab uses a dark grey basemap. The map does not need a map API key.
 - The legend shows a red to amber to green score scale, the excluded colour, and the pin colour.
 - You can add pins for the places you travel to.
@@ -153,17 +153,17 @@ The household control sets the bedroom count and the number of people.
 - Whole 1-bed flat (just me) divides by 1.
 - 2-bed shared by 2 divides by 2.
 - 3-bed shared by 3 divides by 3.
-- 4+ bed shared by 4+ uses the ONS four-or-more bedroom median and divides by 4.
+- 4+ bed shared by 4+ uses listings with 4 or more bedrooms and divides by 4.
 
 The listing bedroom count sets the home size. A share or room listing with rent at or below £2,500 counts as a room. A studio or a listing with 0 or 1 bedroom counts as a whole 1-bed flat.
 
-Station rent uses public listing files and official baselines.
+Station rent and borough rent use public listing files only.
 
-1. The build collects listings within 800 m of the station for the selected bedroom count. When Strict rent is on, the build collects listings inside this station's zone instead.
+1. The build collects listings within 800 m of the station for the selected bedroom count. When Strict rent is on, the build collects listings inside this station's zone instead. A borough uses listings whose stored coordinate lies inside the borough.
 2. The build moves older asking rents to November 2026 with the ONS London private rent price.
 3. The build removes outlier rents.
-4. The build blends the listing median toward the district baseline. The listing weight is `n / (n + 18)`, where `n` is the listing count. A small sample stays close to the baseline.
-5. If the station has no listing in the current search area, the app uses the ONS postcode-district median, then the MSOA-scaled estimate, then the borough median.
+4. The rent figure is the median of the remaining listings. The Rent & data tab shows that same figure.
+5. A place needs at least 4 listings of the chosen size. Below that, the place stays excluded.
 
 The Rent & data tab for a station has a size switch: Room, 1, 2, 3, 4+, and All. The switch starts at the household size. It resets when you open another station. The switch changes only the listings on this tab and on the map. It does not change the household, the ranking, or the address. When Strict rent is on, the counts say that they are inside this station's zone.
 
@@ -173,17 +173,15 @@ When you open Rent & data for a station, the map plots the same listings that th
 
 A click on a pill opens a card. The card shows rent per bed, the bedroom label, the total at November 2026 prices, the asking price, the listing month, and the source name with a link. The card names the location only when the location is not exact. A cluster card and a district card list each home. The card stays above the pills. A hover on a table row marks the pill. A click on a pill moves the table to that listing.
 
-The rent model and the scores do not change. The other place facts and the method note sit below the table. The method note starts closed.
+Both modes use the listing median and the 4 listing minimum. The other place facts and the method note sit below the table. The method note starts closed.
 
-Asking rents sit above the ONS district median. Across stations with both figures, the median 1-bed listing is about 15% above the district median. ONS medians include existing tenancies. The listings are asking prices. The November 2026 time adjustment also moves older rents past the ONS district period, which ends in March 2026. The blend therefore gives the ONS baseline more weight than the earlier `n / (n + 6)` rule.
+The Postcodes view is a map of rental listings. It does not change scores, commutes, ranking, or candidates. It shows the 218 postcode districts that contain a station. Each district uses the median rent per bed of the trimmed, time-adjusted listings whose stored coordinate lies inside the district. A district with fewer than 4 listings stays grey. A size switcher sets the home size for this view. The map labels each district with its code. Thin unfilled lines show the station zones. A toggle hides those lines. Hover or click a district to see the code, the median per bed, the interquartile range, the listing count, and the stations inside. Strict rent does not apply in this view. The district outlines come from Wikipedia, via the missinglink/uk-postcode-polygons GeoJSON dump, under the Creative Commons Attribution-ShareAlike 3.0 licence. The build simplifies the outlines.
 
 The app shows a confidence mark: High, Medium, or Low. The mark uses listing count, listing date, and rent spread. Where at least 4 listings exist, the app shows the £/bed interquartile range.
 
 A listing with only a postcode district uses the district centroid from postcodes.io. That point is less precise than a listing coordinate.
 
-The source list is `public/data/london/rent-sources.json`. The listing map file is `public/data/london/rent-listings.json`. The export keeps lat, lon, home size, bedrooms, time-adjusted rent, asking rent, month, source id, location precision, and the station zones that contain the listing. `scripts/build_strict_rents.py` writes the strict station rents with the same trim, blend, and ONS fallback. The build uses existing public dataset files. The build does not scrape listing sites. `scripts/export_rent_listings.py` writes the map file from the combined listing cache.
-
-The MSOA-scaled figure is an estimate. It is not an official station rent.
+The source list is `public/data/london/rent-sources.json`. The listing map file is `public/data/london/rent-listings.json`. The export keeps lat, lon, home size, bedrooms, time-adjusted rent, asking rent, month, source id, location precision, and the station zones that contain the listing. `scripts/rebuild_listing_rents.py` writes the station rents, the strict station rents, and the borough listing rents with the same trim. The build uses existing public dataset files. The build does not scrape listing sites. `scripts/export_rent_listings.py` writes the map file from the combined listing cache.
 
 ## Data sources
 
@@ -193,8 +191,6 @@ The files in `public/data/london/` come from `scripts/fetch-london-data.py` and 
 | --- | --- | --- |
 | Borough boundaries | ONS Local Authority Districts | December 2025 |
 | Ward boundaries | ONS Wards | December 2025 |
-| Median private rent by borough, postcode district, and bedroom count | ONS Private rental market in London | April 2025 to March 2026 |
-| MSOA median price paid | ONS House Price Statistics for Small Areas | Year ending March 2026 |
 | MSOA population-weighted centroids | ONS Open Geography | December 2021 |
 | Station postcode district | postcodes.io reverse lookup at build time | Download date of the data build |
 | Happiness, life satisfaction, worthwhile, anxiety | ONS Personal well-being | April 2022 to March 2023 |
@@ -209,13 +205,13 @@ The files in `public/data/london/` come from `scripts/fetch-london-data.py` and 
 | Rail and bus track geometry | OpenStreetMap route relations via Overpass | 30 December 2026 |
 | Tube running times | TfL FOI inter-station database | 2011 |
 | Listing asking rents | Combined public Rightmove, Zoopla, OpenRent, SpareRoom, and OnTheMarket files | March 2023 to December 2026 |
+| Postcode district outlines | Wikipedia, via missinglink/uk-postcode-polygons | Download date of the data build |
 | London private rent price index | ONS Price Index of Private Rents | November 2026 |
 | Grocery stores | Geolytix UK Retail Points | December 2026 |
 | Grocery opening hours | OpenStreetMap via Overpass | Download date of the data build |
 
 The scripts do not invent missing values.
 
-- ONS does not publish every rent median. A missing median stays empty.
 - ONS suppresses City of London wellbeing estimates. Those fields stay empty.
 - The Metropolitan Police ward file does not include the City of London. City stations use the borough crime rate.
 - Some City of London wards have no Nomis population in the mid-2025 ward table. Those stations use the borough crime rate.
@@ -249,4 +245,4 @@ The London files follow a city schema:
 
 ## Licence notes
 
-ONS, GLA, TfL, Home Office, and Nomis files use the Open Government Licence unless a source note says otherwise. Boundary files also contain Ordnance Survey data. Each rental listing dataset keeps the licence stated on its source page. Some source pages state no licence. Geolytix Retail Points uses CC0. The required attribution is: Retail Points © Geolytix copyright and database right 2026. OpenStreetMap data uses the Open Database Licence. Map tiles come from Esri World Light Gray Canvas and Esri World Dark Gray Canvas. The map renderer is MapLibre GL JS.
+ONS, GLA, TfL, Home Office, and Nomis files use the Open Government Licence unless a source note says otherwise. Boundary files also contain Ordnance Survey data. Postcode district outlines come from Wikipedia and use the Creative Commons Attribution-ShareAlike 3.0 licence. Each rental listing dataset keeps the licence stated on its source page. Some source pages state no licence. Geolytix Retail Points uses CC0. The required attribution is: Retail Points © Geolytix copyright and database right 2026. OpenStreetMap data uses the Open Database Licence. Map tiles come from Esri World Light Gray Canvas and Esri World Dark Gray Canvas. The map renderer is MapLibre GL JS.

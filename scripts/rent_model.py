@@ -178,6 +178,7 @@ def build_station_rents(
     borough_msoa_median: dict,
     within_label: str = "within 800 m",
     radius_km: float | None = LISTING_RADIUS_KM,
+    listings_only: bool = False,
 ) -> tuple[dict, int]:
     if radius_km is None:
         nearby = list(listings)
@@ -212,22 +213,35 @@ def build_station_rents(
         beds = BEDS[size]
         per_beds = [value / beds for value in monthly_values]
         listing_median = statistics.median(monthly_values) if monthly_values else None
-        (
-            baseline,
-            baseline_source,
-            district_median,
-            district_count,
-            borough_median,
-            scaled,
-            ratio,
-            price_field,
-        ) = baseline_monthly(
-            size, station, district_rents, borough_rents, msoa_prices, borough_msoa_median
-        )
+        if listings_only:
+            baseline = None
+            baseline_source = None
+            district_median = None
+            district_count = None
+            borough_median = None
+            scaled = None
+            ratio = None
+            price_field = None
+        else:
+            (
+                baseline,
+                baseline_source,
+                district_median,
+                district_count,
+                borough_median,
+                scaled,
+                ratio,
+                price_field,
+            ) = baseline_monthly(
+                size, station, district_rents, borough_rents, msoa_prices, borough_msoa_median
+            )
         count = len(monthly_values)
         chosen = None
         source = baseline_source
-        if count and baseline is not None:
+        if listings_only:
+            chosen = listing_median
+            source = "listings-only" if count else None
+        elif count and baseline is not None:
             weight = count / (count + SHRINK_K)
             chosen = weight * listing_median + (1 - weight) * baseline
             source = "listings-blended"
@@ -242,7 +256,12 @@ def build_station_rents(
         q3 = percentile(per_beds, 0.75)
         confidence = confidence_for(rows, per_beds)
         label = None
-        if source == "listings-blended":
+        if source == "listings-only":
+            noun = "listing" if count == 1 else "listings"
+            label = (
+                f"Median asking rent from {count} time-adjusted {noun} {within_label}."
+            )
+        elif source == "listings-blended":
             label = (
                 f"Blended rent from {count} time-adjusted listings {within_label} "
                 f"and the {baseline_source} baseline."
@@ -260,7 +279,13 @@ def build_station_rents(
             label = "Official ONS borough median rent."
         rents[size] = {
             "monthly": None if chosen is None else round(chosen),
-            "perBed": None if chosen is None else round(chosen / beds),
+            "perBed": None
+            if chosen is None
+            else (
+                round(statistics.median(per_beds))
+                if listings_only and per_beds
+                else round(chosen / beds)
+            ),
             "bedsDivisor": beds,
             "source": source,
             "label": label,
@@ -283,7 +308,9 @@ def build_station_rents(
             "msoaRatio": None if ratio is None else round(ratio, 3),
             "msoaPriceBasis": price_field,
             "baselineMonthly": None if baseline is None else round(baseline),
-            "blendWeight": None if not count else round(count / (count + SHRINK_K), 3),
+            "blendWeight": None
+            if listings_only or not count
+            else round(count / (count + SHRINK_K), 3),
         }
     return rents, len(nearby)
 

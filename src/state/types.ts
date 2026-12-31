@@ -1,7 +1,7 @@
 import type { FactorId, HomeSize } from "../city/schema";
 
 export type TravelMode = "transit" | "walk" | "cycle";
-export type ViewMode = "stations" | "boroughs";
+export type ViewMode = "stations" | "boroughs" | "postcodes";
 export type DimensionMode = "2d" | "3d";
 export type ConstraintMode = "minutes" | "km";
 export type SortMode = "score" | "rentPerBed";

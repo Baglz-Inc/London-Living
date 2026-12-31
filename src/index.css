@@ -191,6 +191,10 @@ h1 {
   background: linear-gradient(90deg, #dc2626, #f59e0b, #16a34a);
 }
 
+.legend-bar.rent-legend-bar {
+  background: linear-gradient(90deg, #16a34a, #eab308, #dc2626);
+}
+
 .legend-ticks {
   display: flex;
   justify-content: space-between;

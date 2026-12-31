@@ -9,7 +9,7 @@ import {
   type MapLayerMouseEvent,
 } from "maplibre-gl";
 import type { GroceryStore } from "../city/grocerySchema";
-import type { BoroughGeometry, CityBundle, StationRecord } from "../city/schema";
+import type { BoroughGeometry, CityBundle, HomeSize, StationRecord } from "../city/schema";
 import { activeScoreRange, formatScore, scoreColour, scoreHeight } from "../scoring/colour";
 import { todayHours } from "../scoring/grocery";
 import { GROCERY_BRAND_ORDER, brandById, groceryBrand } from "../scoring/groceryBrand";
@@ -32,6 +32,13 @@ interface MapViewProps {
   hoverId: string | null;
   placing: boolean;
   view: ViewMode;
+  postcodeDistricts: GeoJSON.FeatureCollection | null;
+  postcodeRents: Record<
+    string,
+    Record<HomeSize, { listingCount: number; perBed: number | null; perBedQ1: number | null; perBedQ3: number | null }>
+  > | null;
+  postcodeSize: HomeSize;
+  showPostcodeZones: boolean;
   showBoundaries: boolean;
   showStationDots: boolean;
   showGroceries: boolean;
@@ -73,6 +80,36 @@ interface MapViewProps {
   onHoverStore: (id: string | null) => void;
   onSelectRentMarker: (id: string) => void;
   onHoverRentMarker: (id: string | null) => void;
+}
+
+function rentColour(value: number, low: number, high: number): string {
+  const span = high - low;
+  const t = span <= 1 ? 0.5 : Math.max(0, Math.min(1, (value - low) / span));
+  const stops = [
+    [22, 163, 74],
+    [234, 179, 8],
+    [220, 38, 38],
+  ];
+  const scaled = t * (stops.length - 1);
+  const index = Math.min(stops.length - 2, Math.floor(scaled));
+  const local = scaled - index;
+  const a = stops[index];
+  const b = stops[index + 1];
+  const rgb = a.map((channel, i) => Math.round(channel + (b[i] - channel) * local));
+  return `rgb(${rgb[0]}, ${rgb[1]}, ${rgb[2]})`;
+}
+
+function postcodePopup(props: GeoJSON.GeoJsonProperties): string {
+  const code = String(props?.code ?? "");
+  const count = Number(props?.listingCount ?? 0);
+  const median = props?.perBed == null || props.perBed === "" ? null : Number(props.perBed);
+  const q1 = props?.perBedQ1 == null || props.perBedQ1 === "" ? null : Number(props.perBedQ1);
+  const q3 = props?.perBedQ3 == null || props.perBedQ3 === "" ? null : Number(props.perBedQ3);
+  const stations = String(props?.stations ?? "");
+  const money = (value: number | null) =>
+    value == null || !Number.isFinite(value) ? "none" : `£${Math.round(value).toLocaleString("en-GB")}`;
+  const iqr = q1 == null || q3 == null ? "none" : `${money(q1)} to ${money(q3)}`;
+  return `<strong>${code}</strong><br/>Median ${money(median)}/bed<br/>IQR ${iqr}<br/>Listings ${count}<br/>Stations: ${stations || "none"}`;
 }
 
 const BASE_STYLE = {
@@ -184,6 +221,10 @@ export default function MapView({
   hoverId,
   placing,
   view,
+  postcodeDistricts,
+  postcodeRents,
+  postcodeSize,
+  showPostcodeZones,
   showBoundaries,
   showStationDots,
   showGroceries,
@@ -325,7 +366,12 @@ export default function MapView({
     return {
       type: "FeatureCollection",
       features: stations
-        .filter((station) => !selectedId || station.id === selectedId || station.id === hoverId)
+        .filter((station) => {
+          if (station.id === selectedId || station.id === hoverId) return true;
+          if (selectedId) return false;
+          const row = scoreById.get(station.id);
+          return Boolean(row && !row.excluded);
+        })
         .map((station) => {
         const row = scoreById.get(station.id);
         const excluded = Boolean(row?.excluded);
@@ -345,6 +391,61 @@ export default function MapView({
         }),
     };
   }, [stations, scoreById, range, selectedId, hoverId]);
+
+  const postcodeRange = useMemo(() => {
+    const values = Object.values(postcodeRents ?? {})
+      .map((row) => row[postcodeSize])
+      .filter((row) => row.listingCount >= 4 && row.perBed != null)
+      .map((row) => row.perBed as number);
+    if (!values.length) return { min: 0, max: 1 };
+    return { min: Math.min(...values), max: Math.max(...values) };
+  }, [postcodeRents, postcodeSize]);
+
+  const postcodeData = useMemo<GeoJSON.FeatureCollection>(() => {
+    if (!postcodeDistricts) return emptyCollection();
+    return {
+      type: "FeatureCollection",
+      features: postcodeDistricts.features.map((feature) => {
+        const code = String(feature.properties?.code ?? "");
+        const rent = postcodeRents?.[code]?.[postcodeSize];
+        const count = rent?.listingCount ?? 0;
+        const thin = count < 4 || rent?.perBed == null;
+        return {
+          ...feature,
+          properties: {
+            ...feature.properties,
+            code,
+            listingCount: count,
+            perBed: rent?.perBed ?? null,
+            perBedQ1: rent?.perBedQ1 ?? null,
+            perBedQ3: rent?.perBedQ3 ?? null,
+            stations: Array.isArray(feature.properties?.stations)
+              ? feature.properties.stations.join(", ")
+              : "",
+            thin,
+            color: thin ? "#c5ced3" : rentColour(rent?.perBed ?? 0, postcodeRange.min, postcodeRange.max),
+          },
+        };
+      }),
+    };
+  }, [postcodeDistricts, postcodeRents, postcodeSize, postcodeRange]);
+
+  const postcodeLabels = useMemo<GeoJSON.FeatureCollection>(() => {
+    return {
+      type: "FeatureCollection",
+      features: postcodeData.features.map((feature) => ({
+        type: "Feature",
+        properties: { code: feature.properties?.code ?? "" },
+        geometry: {
+          type: "Point",
+          coordinates: [
+            Number(feature.properties?.labelLon ?? 0),
+            Number(feature.properties?.labelLat ?? 0),
+          ],
+        },
+      })),
+    };
+  }, [postcodeData]);
 
   const groceryData = useMemo<GeoJSON.FeatureCollection>(() => {
     const selected = scores.find((row) => row.id === selectedId);
@@ -443,12 +544,15 @@ export default function MapView({
         });
         if (hubHits.length) return;
       }
+      if (viewRef.current === "postcodes") return;
       const id = pickId(event);
       if (id) callbacks.current.onSelect(id);
     };
 
     map.on("load", () => {
       map.addSource("boroughs", { type: "geojson", data: emptyCollection() });
+      map.addSource("postcodes", { type: "geojson", data: emptyCollection() });
+      map.addSource("postcode-labels", { type: "geojson", data: emptyCollection() });
       map.addSource("zones", { type: "geojson", data: emptyCollection() });
       map.addSource("stations", { type: "geojson", data: emptyCollection() });
       map.addSource("groceries", { type: "geojson", data: emptyCollection() });
@@ -477,6 +581,27 @@ export default function MapView({
           "fill-extrusion-color": ["get", "color"],
           "fill-extrusion-height": ["get", "height"],
           "fill-extrusion-opacity": ["case", ["get", "active"], 0.35, 0.88],
+        },
+      });
+      map.addLayer({
+        id: "postcode-fill",
+        type: "fill",
+        source: "postcodes",
+        layout: { visibility: "none" },
+        paint: {
+          "fill-color": ["get", "color"],
+          "fill-opacity": 0.72,
+        },
+      });
+      map.addLayer({
+        id: "postcode-line",
+        type: "line",
+        source: "postcodes",
+        layout: { visibility: "none" },
+        paint: {
+          "line-color": "#334155",
+          "line-width": 0.8,
+          "line-opacity": 0.7,
         },
       });
       map.addLayer({
@@ -532,6 +657,24 @@ export default function MapView({
         paint: {
           "line-color": ["case", ["get", "active"], "#163038", "#f8fafc"],
           "line-width": ["case", ["get", "active"], 2.2, 1],
+        },
+      });
+      map.addLayer({
+        id: "postcode-labels",
+        type: "symbol",
+        source: "postcode-labels",
+        layout: {
+          visibility: "none",
+          "text-field": ["get", "code"],
+          "text-size": 11,
+          "text-font": ["Open Sans Regular"],
+          "text-allow-overlap": false,
+          "text-ignore-placement": false,
+        },
+        paint: {
+          "text-color": "#0f172a",
+          "text-halo-color": "#f8fafc",
+          "text-halo-width": 1.4,
         },
       });
       map.addSource("rims", { type: "geojson", data: emptyCollection() });
@@ -766,6 +909,31 @@ export default function MapView({
         },
       });
 
+      map.on("click", "postcode-fill", (event: MapLayerMouseEvent) => {
+        if (viewRef.current !== "postcodes" || !popupRef.current) return;
+        const feature = event.features?.[0];
+        if (!feature) return;
+        popupRef.current
+          .setLngLat(event.lngLat)
+          .setHTML(postcodePopup(feature.properties))
+          .addTo(map);
+      });
+      map.on("mousemove", "postcode-fill", (event: MapLayerMouseEvent) => {
+        if (viewRef.current !== "postcodes" || !popupRef.current) return;
+        const feature = event.features?.[0];
+        if (!feature) return;
+        map.getCanvas().style.cursor = "pointer";
+        popupRef.current
+          .setLngLat(event.lngLat)
+          .setHTML(postcodePopup(feature.properties))
+          .addTo(map);
+      });
+      map.on("mouseleave", "postcode-fill", () => {
+        if (viewRef.current !== "postcodes") return;
+        map.getCanvas().style.cursor = "";
+        popupRef.current?.remove();
+      });
+
       const interactive = [
         "borough-fill",
         "borough-extrusion",
@@ -918,6 +1086,8 @@ export default function MapView({
     const map = mapRef.current;
     if (!map || !ready) return;
     setSource(map, "boroughs", boroughData);
+    setSource(map, "postcodes", postcodeData);
+    setSource(map, "postcode-labels", postcodeLabels);
     setSource(map, "zones", paintedZones as unknown as GeoJSON.FeatureCollection);
     setSource(map, "stations", stationData);
     setSource(map, "groceries", groceryData);
@@ -930,9 +1100,13 @@ export default function MapView({
     setSource(map, "flow-hubs", flowHubs);
 
     const stationsView = view === "stations";
+    const postcodesView = view === "postcodes";
     const flat = dimension === "2d";
     setVisible(map, "borough-fill", view === "boroughs" && flat);
     setVisible(map, "borough-extrusion", view === "boroughs" && !flat);
+    setVisible(map, "postcode-fill", postcodesView);
+    setVisible(map, "postcode-line", postcodesView);
+    setVisible(map, "postcode-labels", postcodesView);
     const solid = !flat && !flowMode;
     setSource(map, "rims", rimData);
     setVisible(map, "rims", solid);
@@ -943,14 +1117,26 @@ export default function MapView({
     setVisible(
       map,
       "borough-line",
-      (showBoundaries || view === "boroughs") &&
+      !postcodesView &&
+        (showBoundaries || view === "boroughs") &&
         (!selectedId || view === "boroughs") &&
         !(solid && view === "boroughs"),
     );
     setVisible(map, "zone-fill", stationsView && flat);
     setVisible(map, "zone-extrusion", stationsView && !flat && !flowMode);
-    setVisible(map, "zone-line", stationsView && !solid);
+    setVisible(map, "zone-line", (stationsView && !solid) || (postcodesView && showPostcodeZones));
     setVisible(map, "station-dots", stationsView && showStationDots && flat && !flowMode);
+    if (map.getLayer("zone-line")) {
+      map.setPaintProperty(
+        "zone-line",
+        "line-color",
+        postcodesView ? "#163038" : ["case", ["get", "active"], "#163038", "#f8fafc"],
+      );
+      map.setPaintProperty("zone-line", "line-width", postcodesView ? 0.8 : ["case", ["get", "active"], 2.2, 1]);
+    }
+    if (postcodesView && map.getLayer("zone-line") && map.getLayer("postcode-labels")) {
+      map.moveLayer("zone-line", "postcode-labels");
+    }
     setVisible(map, "base", !flowMode);
     setVisible(map, "labels", !flowMode);
     setVisible(map, "dark-base", flowMode);
@@ -1055,6 +1241,9 @@ export default function MapView({
     paintedZones,
     stationData,
     groceryData,
+    postcodeData,
+    postcodeLabels,
+    showPostcodeZones,
     rentRadius,
     routes,
     routeChanges,
@@ -1403,6 +1592,23 @@ export default function MapView({
               <span>Gold rings mark key hubs</span>
             </div>
           </>
+        ) : view === "postcodes" ? (
+          <>
+        <div className="legend-title">Rent per bed</div>
+        <div className="legend-bar rent-legend-bar" />
+        <div className="legend-ticks">
+          <span>£{Math.round(postcodeRange.min).toLocaleString("en-GB")}</span>
+          <span>£{Math.round((postcodeRange.min + postcodeRange.max) / 2).toLocaleString("en-GB")}</span>
+          <span>£{Math.round(postcodeRange.max).toLocaleString("en-GB")}</span>
+        </div>
+        <div className="legend-keys">
+          <span>
+            <i className="swatch excluded" /> Fewer than 4 listings
+          </span>
+          <span>Green is cheaper. Red is dearer.</span>
+          <span>Wikipedia district outlines, CC BY-SA 3.0</span>
+        </div>
+          </>
         ) : (
           <>
         <div className="legend-title">Score scale</div>
@@ -1479,18 +1685,20 @@ export default function MapView({
             <span>A dashed pill marks a postcode location. A dashed area mark is a district centroid.</span>
             <span>
               {strictRent
-                ? "Strict rent keeps listings inside this station's zone."
-                : "The dashed ring is the listing search radius."}
+                ? "Strict rent uses the listing median inside this station's zone. A station needs at least 4 listings."
+                : "The dashed ring is the 800 m listing search. Rent is the listing median. A station needs at least 4 listings."}
             </span>
           </div>
         ) : null}
-        {dimension === "3d" ? <div className="legend-note">Height = score</div> : null}
+        {dimension === "3d" && view !== "postcodes" ? <div className="legend-note">Height = score</div> : null}
         <div className="legend-note">
           {placing
             ? "Click the map to place the new pin."
             : flowMode
               ? "Hover or click a line to see its share and the stations that use it."
-              : "Click a zone or station to open its details."}
+              : view === "postcodes"
+                ? "Hover or click a district to see its rent and stations."
+                : "Click a zone or station to open its details."}
         </div>
       </div>
     </div>

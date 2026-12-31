@@ -188,7 +188,7 @@ export function readState(
     selectedId: selected,
     compareIds: compare,
     presetId: params.get("preset"),
-    view: view === "boroughs" ? "boroughs" : "stations",
+    view: view === "boroughs" || view === "postcodes" ? view : "stations",
     constraintMode: constraint === "km" ? "km" : "minutes",
     showBoundaries: true,
     showStationDots: params.get("dots") !== "0",

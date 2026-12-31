@@ -125,6 +125,14 @@ function budgetRent(typical: number | null, lowerQuartile: number | null | undef
   return typical == null ? lowerQuartile : Math.min(typical, lowerQuartile);
 }
 
+const STRICT_LISTING_MIN = 4;
+
+function listingCountReason(count: number, area: string): string | null {
+  if (count >= STRICT_LISTING_MIN) return null;
+  const noun = count === 1 ? "listing" : "listings";
+  return `Only ${count} ${noun} ${area} (rent needs 4).`;
+}
+
 function applyLimits(
   pois: Poi[],
   journeys: PoiJourney[],
@@ -263,9 +271,9 @@ export function scoreAreas(
   const resolvedSearches = searches ?? pois.map((poi) => searchFromPoi(poi, graph));
   const beds = HOME_BEDS[flatSize];
   const rents = areas
-    .map((area) => area.rent[flatSize]?.median)
-    .filter((value): value is number => value != null)
-    .map((value) => value / beds);
+    .filter((area) => (area.listingRent?.[flatSize]?.listingCount ?? 0) >= STRICT_LISTING_MIN)
+    .map((area) => area.listingRent?.[flatSize]?.perBed)
+    .filter((value): value is number => value != null);
   const crimeRates = areas.map((area) => area.crime.ratePer1000);
   const green = areas.map((area) => area.greenCoverPct);
   const transit = areas.map((area) => area.ptal.averageIndex);
@@ -290,25 +298,26 @@ export function scoreAreas(
         ? minDistanceToGeometryKm(poi.lon, poi.lat, shape)
         : haversineKm(area.centroid[0], area.centroid[1], poi.lon, poi.lat),
     }));
-    const rentMonthly = area.rent[flatSize]?.median ?? null;
-    const rentPerBed = rentMonthly == null ? null : rentMonthly / beds;
+    const listing = area.listingRent?.[flatSize];
+    const rentMonthly = listing?.monthly ?? null;
+    const rentPerBed = listing?.perBed ?? null;
     const grocery = groceryById.get(area.id) ?? null;
     const exclusionReasons = applyLimits(
       pois,
       poiJourneys,
       constraintMode,
-      budgetRent(rentMonthly, area.rent[flatSize]?.lowerQuartile),
       budgetRent(
-        rentPerBed,
-        area.rent[flatSize]?.lowerQuartile != null
-          ? (area.rent[flatSize]?.lowerQuartile as number) / beds
-          : null,
+        rentMonthly,
+        listing?.perBedQ1 != null ? listing.perBedQ1 * (listing.bedsDivisor || beds) : null,
       ),
+      budgetRent(rentPerBed, listing?.perBedQ1),
       maxRent,
       maxPerBed,
       grocery,
       groceryLimits,
     );
+    const thinSample = listingCountReason(listing?.listingCount ?? 0, "inside this borough");
+    if (thinSample) exclusionReasons.unshift(thinSample);
     const proximity = proximityRaw(poiJourneys, pois);
     const wellbeing = wellbeingNorms ? wellbeingRaw(area, wellbeingNorms) : null;
     const factors: FactorScore[] = [
@@ -359,10 +368,10 @@ export function scoreAreas(
       poiJourneys,
       rentMonthly,
       rentPerBed,
-      rentPerBedLow: null,
-      rentPerBedHigh: null,
-      rentConfidence: null,
-      rentLabel: "Official ONS borough median rent",
+      rentPerBedLow: listing?.perBedQ1 ?? null,
+      rentPerBedHigh: listing?.perBedQ3 ?? null,
+      rentConfidence: listing?.confidence ?? null,
+      rentLabel: listing?.label ?? "Rent is not published for this borough.",
       grocery,
     };
   });
@@ -386,10 +395,12 @@ export function scoreStations(
   groceryById: Map<string, GrocerySummary>,
   groceryLimits: GroceryLimits,
   searches?: SearchResult[],
+  strictRent = false,
 ): AreaScore[] {
   const areaById = new Map(areas.map((area) => [area.id, area]));
   const resolvedSearches = searches ?? pois.map((poi) => searchFromPoi(poi, graph));
   const perBeds = stations
+    .filter((station) => (station.rent[flatSize]?.listingCount ?? 0) >= STRICT_LISTING_MIN)
     .map((station) => station.rent[flatSize]?.perBed)
     .filter((value): value is number => value != null);
   const crimeRates = stations.map((station) => station.crime.ratePer1000);
@@ -442,6 +453,11 @@ export function scoreStations(
       grocery,
       groceryLimits,
     );
+    const thinSample = listingCountReason(
+      rent?.listingCount ?? 0,
+      strictRent ? "inside this zone" : "within 800 m",
+    );
+    if (thinSample) exclusionReasons.unshift(thinSample);
     const proximity = proximityRaw(poiJourneys, pois);
     const wellbeing = wellbeingNorms ? wellbeingRaw(area, wellbeingNorms) : null;
     const factors: FactorScore[] = [
@@ -512,39 +528,36 @@ export function applyScoreLimits(
   constraintMode: ConstraintMode,
   groceryLimits: GroceryLimits,
   sortMode: "score" | "rentPerBed",
+  strictRent = false,
 ): AreaScore[] {
   const beds = HOME_BEDS[flatSize];
   const next = rows.map((row) => {
-    const rent = row.station?.rent[flatSize];
-    const quartile = row.station
-      ? rent?.perBedQ1
-      : row.area.rent[flatSize]?.lowerQuartile;
-    const monthlyQuartile = row.station
-      ? rent?.perBedQ1 != null
-        ? rent.perBedQ1 * (rent.bedsDivisor || 1)
-        : null
-      : quartile;
+    const rent = row.station
+      ? row.station.rent[flatSize]
+      : row.area.listingRent?.[flatSize];
+    const quartile = rent?.perBedQ1;
+    const monthlyQuartile =
+      rent?.perBedQ1 != null ? rent.perBedQ1 * (rent.bedsDivisor || beds) : null;
     const exclusionReasons = applyLimits(
       pois,
       row.poiJourneys,
       constraintMode,
-      budgetRent(
-        row.rentMonthly,
-        row.station ? monthlyQuartile : row.area.rent[flatSize]?.lowerQuartile,
-      ),
-      budgetRent(
-        row.rentPerBed,
-        row.station
-          ? rent?.perBedQ1
-          : quartile != null
-            ? quartile / beds
-            : null,
-      ),
+      budgetRent(row.rentMonthly, monthlyQuartile),
+      budgetRent(row.rentPerBed, quartile),
       null,
       maxPerBed,
       row.grocery,
       groceryLimits,
     );
+    const thinSample = listingCountReason(
+      rent?.listingCount ?? 0,
+      row.station
+        ? strictRent
+          ? "inside this zone"
+          : "within 800 m"
+        : "inside this borough",
+    );
+    if (thinSample) exclusionReasons.unshift(thinSample);
     return {
       ...row,
       poiJourneys: row.poiJourneys.map((journey) => ({
