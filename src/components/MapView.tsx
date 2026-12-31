@@ -101,6 +101,7 @@ interface MapViewProps {
   onHoverRentMarker: (id: string | null) => void;
   onSelectCulture: (entry: number | null) => void;
   onHoverCulture: (entry: number | null) => void;
+  onViewCenter?: (lat: number, lon: number) => void;
 }
 
 function rentColour(value: number, low: number, high: number): string {
@@ -345,6 +346,7 @@ export default function MapView({
   onHoverRentMarker,
   onSelectCulture,
   onHoverCulture,
+  onViewCenter,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
@@ -378,7 +380,9 @@ export default function MapView({
     onHoverRentMarker,
     onSelectCulture,
     onHoverCulture,
+    onViewCenter,
   });
+
   const flowModeRef = useRef(flowMode);
   const cultureLegendRef = useRef(cultureLegend);
 
@@ -403,6 +407,7 @@ export default function MapView({
     onHoverRentMarker,
     onSelectCulture,
     onHoverCulture,
+    onViewCenter,
   };
 
   const range = useMemo(() => activeScoreRange(scores), [scores]);
@@ -1264,6 +1269,8 @@ export default function MapView({
         const next = map.getBounds();
         setZoom(map.getZoom());
         setBounds([next.getWest(), next.getSouth(), next.getEast(), next.getNorth()]);
+        const centre = map.getCenter();
+        callbacks.current.onViewCenter?.(centre.lat, centre.lng);
       };
       map.on("zoomend", rememberView);
       map.on("moveend", rememberView);

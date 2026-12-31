@@ -42,6 +42,10 @@ npm run preview
 - The map uses a light grey basemap and MapLibre GL JS. The Topology tab uses a dark grey basemap. The map does not need a map API key.
 - The legend shows a red to amber to green score scale, the excluded colour, and the pin colour.
 - You can add pins for the places you travel to.
+- The Places search box finds London places from a local index. The app loads the index when you first focus the search box. The search stays on this computer. It does not call an online geocoder.
+- The app index is a curated London place list. It holds TfL stations, OS Open Names areas and roads, Code-Point Open districts, sectors, and full postcodes, and selected OpenStreetMap, Overture, and Foursquare places. The build scores each place. A Wikipedia or Wikidata link gives a large boost. The score also uses Overture confidence, agreement between sources, a website, a phone number, opening hours, a brand, and the category. The build drops closed places, stale Foursquare places, low-confidence Overture places with no second source, generic names, and low-value categories such as cash machines, parking, and small offices. The full v22 extract stays in the build cache. The app does not load that extract.
+- Type at least two characters. The list shows exact and prefix name matches first. Then it uses the category and the distance to the map centre. Each row shows a category icon, the name, the street or area, and the source.
+- You can paste a latitude and longitude, a Google Maps link, or an Apple Maps link into the search box. You can also paste the same text when you place a pin. The app shows the point and asks you to confirm it before it adds the pin. A short `maps.app.goo.gl` or `goo.gl` link cannot open offline. The app then asks for the full link or the coordinates. A point outside London does not add a pin.
 - Each pin has a maximum travel time in minutes, and three mode buttons: public transport, walking, and cycling.
 - Each place is a card on the Places tab. The card shows the nearest station name when the pin is within 80 m of a station. Otherwise the card shows the pin coordinates. A 2 px border wraps the whole card, including the check strip. The border uses the accent colour when the place is on and a muted grey when the place is off. The strip sits flush inside the border. A solid circular badge shows the priority number. A full-height strip on the right of the card turns the place on or off. The strip shows a check when the place is on. The card contents stay dimmed when the place is off. The card keeps the commute-score percent. Compact arrow buttons move the place. A small cross button removes the place. The Candidates tab has a compact row of place chips that do the same switch. An off place stays in the list and keeps its settings. The map shows its pin faint.
 - An off place does not affect limits, scoring, Pareto, routes, candidate rows, the Topology flow map, or the key hubs. The app recomputes the place weights over the places that are on. The URL stores the switch. An old URL turns every place on. A preset turns every place on. If every place is off, the score uses the other factors and the app shows a short note.
@@ -69,7 +73,7 @@ npm run preview
 - Liam's setup uses the 3-bed shared household and a maximum rent of £1,500 per bed. The grocery walk limits stay empty. The view is Stations. The limit mode is minutes. The sort is score. The map is 2D.
 - The Rent tab uses short labels: Home size, Max per bed, Big supermarket, and Open late. An info mark shows the longer rule.
 - The Presets tab shows four presets, in this order. Each preset has an icon, a name, and one line of description.
-- **Nurse @ St Thomas'** uses Work at St Thomas' Hospital on Westminster Bridge Road, latitude 51.4991, longitude -0.11891, with a 30 minute limit. Groceries is first and Safety is second. The late-store walk limit is 15 minutes. It uses a 3-bed share and a £1,100 rent cap.
+- **Nurse @ St Thomas'** uses Work at St Thomas' Hospital on Westminster Bridge Road, latitude 51.4991, longitude -0.11891, with a 30 minute limit. Groceries is first and Safety is second. The late-store walk limit is 15 minutes. It uses a 3-bed share and a £1,250 rent cap.
 - **Software engineer @ King's Cross** uses Work at King's Cross with a 30 minute limit, and Climbing at Castle Climbing Centre. It uses a 3-bed share and a £1,300 rent cap.
 - **Banker @ the City** uses Work at Bank with a 30 minute limit, and Rowing at London Rowing Club in Putney. It uses a whole 1-bed flat and a £2,500 rent cap. The grocery walk limits stay empty. The factor order is Commute, Safety, Character & scenery, Zone 1 access, Rent £/bed, Groceries, Green cover. No factor is off.
 - **Liam's setup** keeps the four-place snapshot.
@@ -247,6 +251,11 @@ The files in `public/data/london/` come from `scripts/fetch-london-data.py` and 
 | London private rent price index | ONS Price Index of Private Rents | November 2026 |
 | Grocery stores | Geolytix UK Retail Points | December 2026 |
 | Grocery opening hours | OpenStreetMap via Overpass | Download date of the data build |
+| Place search: named places, roads, stations | OS Open Names | Download date of the gazetteer build |
+| Place search: postcodes and districts | OS Code-Point Open | Download date of the gazetteer build |
+| Place search: curated named places | OpenStreetMap Greater London extract | 27 December 2026 |
+| Place search: commercial places | Overture Maps Places | Release 2026-12-16.0 |
+| Place search: commercial places | Foursquare Open Source Places | Public release 2025-02-06 |
 
 The scripts do not invent missing values.
 
@@ -265,10 +274,13 @@ python3 scripts/build_green_access.py
 python3 scripts/build_zone1_access.py
 python3 scripts/build_character.py
 python3 scripts/build_culture.py
+python3 scripts/build_gazetteer.py
 python3 scripts/build_line_geometry.py
 python3 scripts/build_edge_geometry.py
 python3 scripts/check_edge_geometry.py
 ```
+
+The gazetteer build writes `public/data/london/gazetteer.json.gz`. The app loads that file. The full v22 place extract stays in `scripts/.cache/gazetteer/v22-full`. The app does not load that extract.
 
 The rebuild needs network access. After the rebuild, the site still runs with no runtime data API.
 
@@ -292,4 +304,4 @@ The London files follow a city schema:
 
 ## Licence notes
 
-ONS, GLA, TfL, Home Office, Nomis, Historic England, and OS Open Greenspace files use the Open Government Licence unless a source note says otherwise. Boundary files and the conservation areas also contain Ordnance Survey data. ESA WorldCover uses the Creative Commons Attribution 4.0 licence. The scenic predictions use CC0. Postcode district outlines come from Wikipedia and use the Creative Commons Attribution-ShareAlike 3.0 licence. Each rental listing dataset keeps the licence stated on its source page. Some source pages state no licence. Geolytix Retail Points uses CC0. The required attribution is: Retail Points © Geolytix copyright and database right 2026. OpenStreetMap data uses the Open Database Licence. Map tiles come from Esri World Light Gray Canvas and Esri World Dark Gray Canvas. Those tile sets stop at zoom 16. Past that zoom, the map enlarges the zoom 16 tiles. The map renderer is MapLibre GL JS.
+ONS, GLA, TfL, Home Office, Nomis, Historic England, OS Open Greenspace, OS Open Names, and OS Code-Point Open files use the Open Government Licence unless a source note says otherwise. The OS place and postcode files need this attribution: Contains OS data © Crown copyright and database right 2026. Boundary files and the conservation areas also contain Ordnance Survey data. ESA WorldCover uses the Creative Commons Attribution 4.0 licence. The scenic predictions use CC0. Postcode district outlines come from Wikipedia and use the Creative Commons Attribution-ShareAlike 3.0 licence. Each rental listing dataset keeps the licence stated on its source page. Some source pages state no licence. Geolytix Retail Points uses CC0. The required attribution is: Retail Points © Geolytix copyright and database right 2026. OpenStreetMap data uses the Open Database Licence. The required attribution is: © OpenStreetMap contributors. Overture Maps Places uses CDLA-Permissive-2.0. The required attribution is: © Overture Maps Foundation. Foursquare Open Source Places uses the Apache License 2.0. Map tiles come from Esri World Light Gray Canvas and Esri World Dark Gray Canvas. Those tile sets stop at zoom 16. Past that zoom, the map enlarges the zoom 16 tiles. The map renderer is MapLibre GL JS.

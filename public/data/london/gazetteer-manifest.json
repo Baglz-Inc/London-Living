@@ -1,0 +1,85 @@
+{
+  "builtAt": "2026-12-31",
+  "rows": 200000,
+  "fullPostcodes": 180945,
+  "sourceCounts": {
+    "codepoint": 1608,
+    "codepoint_full": 180945,
+    "foursquare": 9497,
+    "os": 55809,
+    "osm": 38220,
+    "overture": 94309,
+    "tfl": 557
+  },
+  "kindCounts": {
+    "area": 689,
+    "bar": 11532,
+    "cafe": 7707,
+    "climbing": 124,
+    "district": 306,
+    "education": 14875,
+    "gym": 11617,
+    "health": 15116,
+    "historic": 6972,
+    "office": 3644,
+    "park": 13975,
+    "restaurant": 25761,
+    "road": 54505,
+    "sector": 1302,
+    "sport": 6612,
+    "station": 1172,
+    "supermarket": 7775,
+    "venue": 16316
+  },
+  "dropCounts": {
+    "flexible_below_importance_cut": 50712,
+    "food_below_importance_cut": 52641,
+    "foursquare_category": 38699,
+    "foursquare_closed": 81050,
+    "foursquare_lodging": 67,
+    "foursquare_small_office": 144,
+    "foursquare_stale": 534850,
+    "generic_name": 94,
+    "merged_duplicate": 46129,
+    "os_outside_borough": 966707,
+    "osm_category": 85928,
+    "overture_category": 571244,
+    "overture_closed": 31241,
+    "overture_lodging": 5150,
+    "overture_low_confidence": 62632,
+    "overture_small_office": 101,
+    "road_duplicate": 9959
+  },
+  "bytesRaw": 19904032,
+  "bytesGzip": 5098472,
+  "bytesRawCache": 19904032,
+  "bytesRawWithoutFullPostcodes": 13210472,
+  "bytesGzipWithoutFullPostcodes": 3839721,
+  "sources": [
+    {
+      "id": "os-open-names",
+      "title": "OS Open Names",
+      "licence": "Open Government Licence v3.0"
+    },
+    {
+      "id": "os-code-point-open",
+      "title": "OS Code-Point Open",
+      "licence": "Open Government Licence v3.0"
+    },
+    {
+      "id": "osm",
+      "title": "OpenStreetMap Greater London extract",
+      "licence": "Open Database Licence (ODbL)"
+    },
+    {
+      "id": "overture",
+      "title": "Overture Maps Places 2026-12-16.0",
+      "licence": "CDLA-Permissive-2.0"
+    },
+    {
+      "id": "foursquare",
+      "title": "Foursquare Open Source Places",
+      "licence": "Apache-2.0"
+    }
+  ]
+}

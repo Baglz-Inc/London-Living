@@ -79,7 +79,7 @@ export function starterState(
   return {
     flatSize: nurse.flatSize ?? "threeBed",
     maxRent: null,
-    maxPerBed: nurse.maxPerBed ?? 1100,
+    maxPerBed: nurse.maxPerBed ?? 1250,
     factorOrder: [...nurse.factorOrder],
     factorOff: [...(nurse.factorOff ?? [])],
     pois: resolvePresetPois(nurse, stations),

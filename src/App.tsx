@@ -29,6 +29,15 @@ import {
   writeTopologyCache,
 } from "./scoring/topologyCache";
 import { placeNameMatches } from "./scoring/nameSearch";
+import {
+  gazetteerIcon,
+  gazetteerPlaceLine,
+  gazetteerSource,
+  searchGazetteer,
+  warmGazetteer,
+  type GazetteerHit,
+} from "./scoring/gazetteer";
+import { parsePlacePaste, type ParsedPoint } from "./scoring/mapPaste";
 import { haversineKm } from "./scoring/geo";
 import { clearlyOverLimit } from "./scoring/visibleModes";
 import { summariseGroceries, type GrocerySummary } from "./scoring/grocery";
@@ -179,6 +188,12 @@ export default function App() {
   const [hoverId, setHoverId] = useState<string | null>(null);
   const [placing, setPlacing] = useState(false);
   const [query, setQuery] = useState("");
+  const [gazetteerHits, setGazetteerHits] = useState<GazetteerHit[]>([]);
+  const [gazetteerBusy, setGazetteerBusy] = useState(false);
+  const [pastePoint, setPastePoint] = useState<ParsedPoint | null>(null);
+  const [pasteNote, setPasteNote] = useState<string | null>(null);
+  const [mapCenter, setMapCenter] = useState({ lat: 51.5074, lon: -0.1278 });
+  const gazetteerRequest = useRef(0);
   const [copied, setCopied] = useState(false);
   const [focusMode, setFocusMode] = useState<"results" | "london">("results");
   const [focusNonce, setFocusNonce] = useState(0);
@@ -1091,7 +1106,7 @@ export default function App() {
     };
   }, [selected, graph, state, scoredPois, drawSearches]);
 
-  const matches = useMemo(() => {
+  const stationMatches = useMemo(() => {
     if (!city || !stationsBundle || query.trim().length < 2) return [];
     const needle = query.trim().toLowerCase();
     const stationPlaces: PlaceRecord[] = stationsBundle.stations.map((station) => ({
@@ -1106,6 +1121,34 @@ export default function App() {
       .filter((place) => place.name.toLowerCase().includes(needle))
       .slice(0, 8);
   }, [city, stationsBundle, query]);
+
+  useEffect(() => {
+    const parsed = parsePlacePaste(query);
+    if (parsed.point || parsed.hint || parsed.error) {
+      setPastePoint(parsed.point ?? null);
+      setPasteNote(parsed.hint ?? parsed.error ?? null);
+      setGazetteerHits([]);
+      setGazetteerBusy(false);
+      return;
+    }
+    setPastePoint(null);
+    setPasteNote(null);
+    if (query.trim().length < 2) {
+      setGazetteerHits([]);
+      setGazetteerBusy(false);
+      return;
+    }
+    const request = ++gazetteerRequest.current;
+    setGazetteerBusy(true);
+    const timer = window.setTimeout(() => {
+      void searchGazetteer(query, mapCenter, 12).then((result) => {
+        if (gazetteerRequest.current !== request) return;
+        setGazetteerHits(result.hits);
+        setGazetteerBusy(false);
+      });
+    }, 30);
+    return () => window.clearTimeout(timer);
+  }, [query, mapCenter]);
 
   if (error) {
     return (
@@ -1396,6 +1439,7 @@ export default function App() {
               onHover={setHoverId}
               onPlace={(lat, lon) => addPoi({ name: "Dropped pin", lat, lon })}
               onMovePoi={(id, lat, lon) => setPoi(id, { lat, lon })}
+              onViewCenter={(lat, lon) => setMapCenter({ lat, lon })}
             />
           </MapErrorBoundary>
           <div className="map-controls">
@@ -1678,12 +1722,52 @@ export default function App() {
               <input
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="Farringdon, Angel, Old Street…"
+                onFocus={() => warmGazetteer()}
+                placeholder="Castle Climbing, Dishoom, SW9 9, or a map link"
               />
             </label>
-            {matches.length > 0 && (
+            {pasteNote ? <p className="hint">{pasteNote}</p> : null}
+            {pastePoint ? (
+              <div className="paste-confirm">
+                <p>
+                  {pastePoint.name}
+                  <span className="muted">
+                    {" "}
+                    · {pastePoint.lat.toFixed(5)}, {pastePoint.lon.toFixed(5)}
+                  </span>
+                </p>
+                <button
+                  type="button"
+                  onClick={() => addPoi({ name: pastePoint.name, lat: pastePoint.lat, lon: pastePoint.lon })}
+                >
+                  Add this point
+                </button>
+              </div>
+            ) : null}
+            {gazetteerHits.length > 0 && (
               <div className="search-results">
-                {matches.map((place) => (
+                {gazetteerHits.map((place) => (
+                  <button
+                    key={`${place.source}-${place.kind}-${place.name}-${place.lat}-${place.lon}`}
+                    type="button"
+                    onClick={() => addPoi({ name: place.name, lat: place.lat, lon: place.lon })}
+                  >
+                    <span className="search-icon" aria-hidden="true">
+                      {gazetteerIcon(place.kind)}
+                    </span>
+                    <span className="search-copy">
+                      <strong>{place.name}</strong>
+                      <span className="muted">
+                        {[gazetteerPlaceLine(place), gazetteerSource(place.source)].filter(Boolean).join(" · ")}
+                      </span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {gazetteerHits.length === 0 && stationMatches.length > 0 && !pastePoint && !pasteNote && (
+              <div className="search-results">
+                {stationMatches.map((place) => (
                   <button
                     key={`${place.kind}-${place.id}`}
                     type="button"
@@ -1699,11 +1783,23 @@ export default function App() {
                 ))}
               </div>
             )}
+            {gazetteerBusy && query.trim().length >= 2 && gazetteerHits.length === 0 && !pastePoint ? (
+              <p className="hint">Search the London place index…</p>
+            ) : null}
             <div className="row" style={{ marginTop: 8 }}>
               <button className="ghost" type="button" onClick={() => setPlacing((value) => !value)}>
                 {placing ? "Cancel map click" : "Place pin on map"}
               </button>
             </div>
+            {placing ? (
+              <label className="field">
+                Paste a map link or coordinates
+                <input
+                  placeholder="51.5074, -0.1278 or a Google Maps URL"
+                  onChange={(event) => setQuery(event.target.value)}
+                />
+              </label>
+            ) : null}
             {state.pois.every((poi) => !poiIsOn(poi)) ? (
               <p className="hint">All places are off. The score uses the other factors. Turn a place on to use commute again.</p>
             ) : null}
@@ -2524,6 +2620,21 @@ export default function App() {
                   {source.vintage}. {source.notes}
                 </li>
               ))}
+            </ul>
+            <p>
+              The Places search uses a curated local London index. The app loads the index when you
+              focus the search box. The search does not call an online geocoder. The build keeps
+              stations, areas, roads, postcodes, and the categories that people search for when they
+              choose a place. It ranks a place higher when the place has a Wikipedia or Wikidata
+              link, a high Overture confidence, or a match in more than one source.
+            </p>
+            <ul>
+              <li>TfL station names and coordinates, from the bundled station file.</li>
+              <li>OS Open Names, Open Government Licence v3.0. Contains OS data © Crown copyright and database right 2026.</li>
+              <li>OS Code-Point Open postcodes and districts, Open Government Licence v3.0. Contains OS data © Crown copyright and database right 2026.</li>
+              <li>OpenStreetMap named places in Greater London, Open Database Licence. © OpenStreetMap contributors.</li>
+              <li>Overture Maps Places release 2026-12-16.0, CDLA-Permissive-2.0. © Overture Maps Foundation.</li>
+              <li>Foursquare Open Source Places, Apache License 2.0. The local extract uses the public 2025-02-06 release.</li>
             </ul>
             <p>Grocery build date: {groceries.builtAt}.</p>
           </div>
